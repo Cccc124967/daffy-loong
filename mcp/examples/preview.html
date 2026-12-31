@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>接线方案预览 · daffy-loong</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f4;color:#182f36;font:15px/1.7 "Segoe UI","Microsoft YaHei",sans-serif}
+main{margin:auto;padding:44px 24px;max-width:1000px}header{display:flex;justify-content:space-between;align-items:center;
+font:700 13px ui-monospace,monospace;letter-spacing:.12em;color:#44746c}header b{letter-spacing:0;border:1px solid #b8ccc7;padding:8px 12px;border-radius:20px}
+h1{font-size:32px;margin:24px 0 2px;letter-spacing:.03em}p{margin:0;color:#5b6f76}
+nav{display:inline-flex;flex-wrap:wrap;padding:4px;background:#e1e8e6;border-radius:10px;margin:22px 0}label{padding:7px 18px;border-radius:7px;cursor:pointer;font-weight:bold}
+input{position:absolute;opacity:0}#a:checked~nav [for=a],#b:checked~nav [for=b],#c:checked~nav [for=c],#d:checked~nav [for=d]{background:#fff;box-shadow:0 1px 5px #122c3320}
+#a:focus-visible~nav [for=a],#b:focus-visible~nav [for=b],#c:focus-visible~nav [for=c],#d:focus-visible~nav [for=d]{outline:2px solid #007962}
+#a:checked~section:not(.first),#b:checked~section:not(.second),#c:checked~section:not(.edit),#d:checked~section:not(.history){display:none}
+.edit aside{margin-top:0}.edit h2{margin:22px 0 14px}em{font:600 14px "Microsoft YaHei",sans-serif;background:#e1e8e6;color:#425557;border-radius:6px;padding:5px 10px;vertical-align:middle}.cards+h2 em{background:#106851;color:white}
+h2{font-size:clamp(16px,2.4vw,24px);margin:0 0 22px;line-height:1.6}h2 span{color:#218770}
+.cards{display:grid;gap:30px;grid-template-columns:1fr 1.18fr 1fr;align-items:center}
+article{position:relative;border:1px solid #d7dedc;background:#fff;border-radius:16px;padding:18px;box-shadow:0 5px 15px #23303305}
+article+article:before{content:"→";position:absolute;top:calc(50% - 20px);left:-27px;color:#228774;font-size:23px}
+h3{margin:0;font-size:17px}i{font:600 14px monospace;color:#328c7d;padding-right:10px}article p{font-size:13px}
+ul{padding:0;margin:14px 0 0;list-style:none}li{display:flex;align-items:center;gap:6px;margin-top:4px;border-radius:8px;padding:9px 8px;background:#f3f6f7}
+li b{font-size:14px}li span{margin-left:auto;font:13px monospace}small{font-weight:600;font-size:12px}
+.chosen{background:#d6f4e7;color:#05634d}.off{color:#667479;background:#fff;border:1px dashed #ced6d4}.off b{text-decoration:line-through}
+aside,footer{margin-top:24px}aside{padding:15px 18px;border-left:3px solid #348677;background:#e7efec}
+footer{color:#465e63}details{margin-top:16px;color:#1b715f}summary{cursor:pointer}pre{padding:15px;border-radius:10px;background:#19383a;color:#ddfff4;overflow:auto}
+.history aside{margin:0 0 19px}.history aside div{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 12px;margin-bottom:4px}
+time{font-size:14px;color:#465e63;font-variant-numeric:tabular-nums}
+.compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.compare h2{font-size:clamp(16px,2vw,19px);margin-bottom:10px}.compare em{display:inline-block;margin-right:5px}
+.compare>div+div em{background:#106851;color:white}.compare .cards{grid-template-columns:1fr;gap:24px}
+.compare article{padding:14px 16px}.compare article+article:before{content:"↓";top:-33px;left:calc(50% - 7px)}
+.compare h3{display:flex;align-items:center}.compare h3 small{margin-left:auto;padding:2px 8px;border-radius:6px;background:#e7efec;color:#355f56}
+.compare article:first-child p{display:none}.compare ul{margin-top:8px}.compare li{padding:7px 10px}
+.compare li.off{padding:6px 9px}.changed{color:#89520b;background:#fff1d8;border-color:#d4a466}
+.history footer b{color:#106851}
+@media(max-width:850px){main{padding:24px 16px}.cards{grid-template-columns:1fr}article+article:before{content:"↓";top:-36px;left:calc(50% - 7px)}header{font-size:11px}}
+@media(max-width:760px){.compare{grid-template-columns:1fr}}
+@media(max-width:620px){nav{display:grid;grid-template-columns:1fr 1fr}label{font-size:14px;text-align:center;padding:7px 4px}.compare h2{font-size:16px}}
+</style>
+<main><header>daffy-loong / MCP <b>离线样例 · 未应用</b></header>
+<h1>接线方案预览</h1><p>对比历史接线和修改方案，或查看新建线路。本页为只读演示，节点和延迟均为样例。</p>
+<input type="radio" name="option" id="d" checked><input type="radio" name="option" id="c"><input type="radio" name="option" id="a"><input type="radio" name="option" id="b">
+<nav><label for="d">历史回退</label><label for="c">修改已有线路</label><label for="a">新建 · 固定出口</label><label for="b">新建 · 顺延出口</label></nav>
+<section class="history">
+    <aside>
+      <div><b>线路 #2 · 上次回退前的备份</b>
+      <time datetime="2025-01-02T00:00:00.000Z">2025-01-02 08:00（北京时间）</time></div>
+      中转从 JP #1 换成 US #4。出口池将展开，HK #2 将摘线，<b>出口仍是 KR #7</b>。
+    </aside>
+    <div class="compare">
+      <div>
+    <h2><em>当前接线</em> 本机 <span>→</span> JP #1 <span>→</span> KR #7</h2>
+    <div class="cards"><article><h3><i>01</i>普通中转</h3>
+    <p>从本机出发</p>
+    <ul><li class="chosen"><b>JP #1</b><span>VLESS</span><small>接入</small></li></ul></article><article><h3><i>02</i>顺延出口<small>画布上折叠</small></h3>
+    <p>延迟最低优先</p>
+    <ul><li class=""><b>SG #3</b><span>42 ms</span><small>候选</small></li><li class="off"><b>TW #5</b><span>4 ms</span><small>已摘线</small></li><li class="chosen"><b>KR #7</b><span>10 ms</span><small>获选</small></li><li class=" changed"><b>HK #2</b><span>10 ms</span><small>候选</small></li></ul></article></div>
+  </div>
+      <div>
+    <h2><em>将恢复</em> 本机 <span>→</span> US #4 <span>→</span> KR #7</h2>
+    <div class="cards"><article><h3><i>01</i>普通中转</h3>
+    <p>从本机出发</p>
+    <ul><li class="chosen"><b>US #4</b><span>SOCKS5</span><small>接入</small></li></ul></article><article><h3><i>02</i>顺延出口<small>画布上展开</small></h3>
+    <p>延迟最低优先</p>
+    <ul><li class=""><b>SG #3</b><span>42 ms</span><small>候选</small></li><li class="off"><b>TW #5</b><span>4 ms</span><small>已摘线</small></li><li class="chosen"><b>KR #7</b><span>10 ms</span><small>获选</small></li><li class="off changed"><b>HK #2</b><span>10 ms</span><small>已摘线</small></li></ul></article></div>
+  </div>
+    </div>
+    <footer><b>回退前会先备份当前接线。</b>用户在桌面确认后，线路 #2 才会原地恢复。首页仍选中线路 #1，不会启动或重载内核。</footer>
+    <details><summary>查看历史查询和回退预览参数</summary><pre>list_wire_history
+{
+  "revision": "7",
+  "board": 2
+}
+
+preview_wire_rollback
+{
+  "revision": "7",
+  "board": 2,
+  "history_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}</pre></details>
+  </section>
+<section class="edit">
+    <aside><b>线路 #1 · 固定出口 DE #6 保持不变</b><br>
+      第一跳从 JP #1 换为 HK #2。顺延池改为延迟最低优先，成员顺序不变，TW #5 仍摘线。</aside>
+    <h2><em>修改前</em> 本机 <span>→</span> JP #1 <span>→</span> KR #7 <span>→</span> DE #6</h2>
+    <div class="cards"><article><h3><i>01</i>普通中转</h3>
+    <p>从本机出发</p>
+    <ul><li class="chosen"><b>JP #1</b><span>VLESS</span><small>接入</small></li></ul></article><article><h3><i>02</i>顺延中转</h3>
+    <p>按成员顺序</p>
+    <ul><li class="chosen"><b>KR #7</b><span>顺序 1</span><small>获选</small></li><li class="off"><b>TW #5</b><span>顺序 2</span><small>已摘线</small></li><li class=""><b>US #4</b><span>顺序 3</span><small>候选</small></li><li class=""><b>SG #3</b><span>顺序 4</span><small>候选</small></li></ul></article><article><h3><i>03</i>固定出口</h3>
+    <p>停靠在出口槽</p>
+    <ul><li class="chosen"><b>DE #6</b><span>TROJAN</span><small>固定</small></li></ul></article></div>
+    <h2><em>修改后</em> 本机 <span>→</span> HK #2 <span>→</span> KR #7 <span>→</span> DE #6</h2>
+    <div class="cards"><article><h3><i>01</i>普通中转</h3>
+    <p>从本机出发</p>
+    <ul><li class="chosen"><b>HK #2</b><span>SS</span><small>接入</small></li></ul></article><article><h3><i>02</i>顺延中转</h3>
+    <p>延迟最低优先</p>
+    <ul><li class="chosen"><b>KR #7</b><span>10 ms</span><small>获选</small></li><li class="off"><b>TW #5</b><span>4 ms</span><small>已摘线</small></li><li class=""><b>US #4</b><span>95 ms</span><small>候选</small></li><li class=""><b>SG #3</b><span>42 ms</span><small>候选</small></li></ul></article><article><h3><i>03</i>固定出口</h3>
+    <p>停靠在出口槽</p>
+    <ul><li class="chosen"><b>DE #6</b><span>TROJAN</span><small>固定</small></li></ul></article></div>
+    <footer>本例中线路 #1 另有手工草稿，允许试算，提交会被拦下。处理好草稿后需重新读取线路，再申请桌面确认。确认后原地保存，保留名称、备注和常用顺序。</footer>
+    <details><summary>查看试算参数</summary><pre>{
+  "revision": "7",
+  "board": 1,
+  "relays": [
+    {
+      "kind": "node",
+      "endpoint": 2
+    },
+    {
+      "kind": "pool",
+      "strategy": "latency",
+      "members": [
+        7,
+        5,
+        4,
+        3
+      ],
+      "unplugged": [
+        5
+      ]
+    }
+  ]
+}</pre></details>
+  </section>
+<section class="first">
+    <h2>本机 <span>→</span> HK #2 <span>→</span> KR #7 <span>→</span> DE #6</h2>
+    <div class="cards"><article><h3><i>01</i>普通中转</h3>
+    <p>从本机出发</p>
+    <ul><li class="chosen"><b>HK #2</b><span>SS</span><small>接入</small></li></ul></article><article><h3><i>02</i>顺延中转</h3>
+    <p>按成员顺序</p>
+    <ul><li class="chosen"><b>KR #7</b><span>顺序 1</span><small>获选</small></li><li class="off"><b>TW #5</b><span>顺序 2</span><small>已摘线</small></li><li class=""><b>US #4</b><span>顺序 3</span><small>候选</small></li><li class=""><b>SG #3</b><span>顺序 4</span><small>候选</small></li></ul></article><article><h3><i>03</i>固定出口</h3>
+    <p>停靠在出口槽</p>
+    <ul><li class="chosen"><b>DE #6</b><span>TROJAN</span><small>固定</small></li></ul></article></div>
+    <aside><b>为何选择 KR #7？</b> KR #7 是第一个接线的成员。TW #5 已摘线。
+    出口固定为 DE #6。</aside>
+    <footer>若在桌面确认，将新建线路并从首页线路 #1 切换到新线路。原线路、常用顺序和手工草稿均保留。不会启动或重载内核。</footer>
+    <details><summary>查看试算参数</summary><pre>{
+  "revision": "7",
+  "relays": [
+    {
+      "kind": "node",
+      "endpoint": 2
+    },
+    {
+      "kind": "pool",
+      "strategy": "fastest",
+      "members": [
+        7,
+        5,
+        4,
+        3
+      ],
+      "unplugged": [
+        5
+      ]
+    }
+  ],
+  "exit": {
+    "kind": "fixed",
+    "endpoint": 6
+  }
+}</pre></details>
+  </section>
+<section class="second">
+    <h2>本机 <span>→</span> HK #2 <span>→</span> KR #7 <span>→</span> JP #1</h2>
+    <div class="cards"><article><h3><i>01</i>普通中转</h3>
+    <p>从本机出发</p>
+    <ul><li class="chosen"><b>HK #2</b><span>SS</span><small>接入</small></li></ul></article><article><h3><i>02</i>顺延中转</h3>
+    <p>按成员顺序</p>
+    <ul><li class="chosen"><b>KR #7</b><span>顺序 1</span><small>获选</small></li><li class="off"><b>TW #5</b><span>顺序 2</span><small>已摘线</small></li><li class=""><b>US #4</b><span>顺序 3</span><small>候选</small></li><li class=""><b>SG #3</b><span>顺序 4</span><small>候选</small></li></ul></article><article><h3><i>03</i>顺延出口</h3>
+    <p>延迟最低优先</p>
+    <ul><li class=""><b>DE #6</b><span>80 ms</span><small>候选</small></li><li class="chosen"><b>JP #1</b><span>18 ms</span><small>获选</small></li></ul></article></div>
+    <aside><b>为何选择 KR #7？</b> KR #7 是第一个接线的成员。TW #5 已摘线。
+    出口池中 JP #1 的模拟延迟更低，因此本次由 JP #1 出口。</aside>
+    <footer>若在桌面确认，将新建线路并从首页线路 #1 切换到新线路。原线路、常用顺序和手工草稿均保留。不会启动或重载内核。</footer>
+    <details><summary>查看试算参数</summary><pre>{
+  "revision": "7",
+  "relays": [
+    {
+      "kind": "node",
+      "endpoint": 2
+    },
+    {
+      "kind": "pool",
+      "strategy": "fastest",
+      "members": [
+        7,
+        5,
+        4,
+        3
+      ],
+      "unplugged": [
+        5
+      ]
+    }
+  ],
+  "exit": {
+    "kind": "pool",
+    "strategy": "latency",
+    "members": [
+      6,
+      1
+    ]
+  }
+}</pre></details>
+  </section>
+</main></html>

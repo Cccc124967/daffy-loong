@@ -1,0 +1,454 @@
+import "std"
+import cpp "profile_sync.h"
+import cpp "i18n.h"
+import "base.jmn"
+import "startup.jmn"
+import cpp "artwork.h"
+import cpp "traffic.h"
+import cpp "system_info.h"
+import cpp "title_feedback.h"
+import cpp "home_proxy.h"
+
+func sidebar_width(reveal: Float) -> Float {
+    return 70.f + 118.f * reveal;
+}
+
+func home_width(win: WindowRef, reveal: Float) -> Float {
+    return win.width() - sidebar_width(reveal) - 48.f;
+}
+
+// Fade long labels earlier so the moving edge never cuts through a word.
+@View SidebarCaption {
+    let reveal: Float
+    let fade_from: Float = .52
+    @Content children
+    node {
+        layout(width: 130, height: .fill)
+        stack(h: .start, v: .center)
+        layer(opacity: std::clamp((reveal - fade_from) / (1.f - fade_from), 0.f, 1.f))
+        transform(translate_x: (reveal - 1.f) * 18.f)
+        hit_test(policy: .none)
+        children()
+    }
+}
+
+@View NavItem {
+    @Context dark: Bool = true
+    let title: String
+    let glyph: fc::Glyph
+    let active: Bool = false
+    let reveal: Float
+    @Event run: () -> Void
+    Tooltip(text: reveal < .01f ? title : "", placement: .right) {
+        // Reserve room for the six traffic metrics at minimum window height.
+        Action(width: 44 + 116 * reveal, height: std::clamp(43.f - (622.f - window.height()) / 6.f, 37.f, 43.f), radius: 9,
+               normal: active ? tone(dark, 0x22385B, 0xDEEAFF) : clear(),
+               hover: active ? tone(dark, 0x29436B, 0xD3E5FF) : tone(dark, 0x202B3E, 0xEAF0F9),
+               run: { run(); }) {
+            node {
+                layout(width: .fill, height: .fill)
+                linear(axis: .horizontal, cross: .center)
+                clip(enabled: true, radius: 9)
+                Spacer(width: 12.5f + 2.5f * reveal)
+                Icon(glyph: glyph, size: 19, color: active ? blue(dark) : sub(dark))
+                Spacer(width: 15)
+                SidebarCaption(reveal: reveal) {
+                    Label(value: title, color: active ? blue(dark) : tone(dark, 0xBDC8DA, 0x415270),
+                          weight: active ? 600 : 500, size: 15)
+                }
+            }
+        }
+    }
+}
+
+@View SidebarMetric {
+    @Context dark: Bool = true
+    let glyph: fc::Glyph
+    let color: Color
+    let name: String
+    let value: String
+    let unit: String = ""
+    let tip: String = ""
+
+    Row(width: .fill, height: tight(window) ? 27 : 34) {
+        Icon(glyph: glyph, color: color, size: 16)
+        Spacer(width: 7)
+        Label(value: name, size: 12.5f, color: sub(dark))
+        Spacer()
+        Tooltip(text: tip, placement: .right) {
+            Row(gap: 4) {
+                Label(value: value, weight: 600, size: 13, family: "Segoe UI")
+                if (!unit.empty()) {
+                    Label(value: unit, size: 11.5f, color: sub(dark), family: "Segoe UI")
+                }
+            }
+        }
+    }
+}
+
+@View SidebarTraffic {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let tick: Int
+    Column(width: 152) {
+        SidebarMetric(name: fc::tr(lang, fc::using_core(tick) ? "meter.coreDown" : "meter.netDown"), value: fc::download_speed(tick), unit: fc::speed_unit(tick, true), tip: fc::traffic_tip(lang, tick),
+                      glyph: fc::Glyph::down, color: blue(dark))
+        SidebarMetric(name: fc::tr(lang, fc::using_core(tick) ? "meter.coreUp" : "meter.netUp"), value: fc::upload_speed(tick), unit: fc::speed_unit(tick, false), tip: fc::traffic_tip(lang, tick),
+                      glyph: fc::Glyph::up, color: green(dark))
+        SidebarMetric(name: fc::tr(lang, fc::using_core(tick) ? "shell.live" : "meter.tcp"), value: fc::connections(tick), tip: fc::traffic_tip(lang, tick),
+                      glyph: fc::Glyph::connections, color: tone(dark, 0xAC93FF, 0x7550C2))
+        SidebarMetric(name: fc::tr(lang, "shell.memory"), value: fc::memory_mb(tick), unit: "MB", tip: fc::memory_tip(lang, tick),
+                      glyph: fc::Glyph::chip, color: tone(dark, 0xF6B864, 0xAD630B))
+        Spacer(height: tight(window) ? 6 : 10)
+        HomeDivider()
+        Spacer(height: tight(window) ? 6 : 10)
+        SidebarMetric(name: fc::tr(lang, "shell.total_down"), value: fc::download_total(tick), unit: fc::total_unit(tick, true), tip: fc::traffic_tip(lang, tick),
+                      glyph: fc::Glyph::down, color: blue(dark))
+        SidebarMetric(name: fc::tr(lang, "shell.total_up"), value: fc::upload_total(tick), unit: fc::total_unit(tick, false), tip: fc::traffic_tip(lang, tick),
+                      glyph: fc::Glyph::up, color: green(dark))
+        Spacer(height: tight(window) ? 7 : 12)
+        HomeDivider()
+        Spacer(height: 7)
+    }
+}
+
+@View SidebarFooter {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let reveal: Float
+    let active: Bool
+    let tick: Int
+    @Event about: () -> Void
+    Column(width: .fill, cross: .center) {
+        if (reveal > .67f) {
+            node {
+                layout(width: 152)
+                layer(opacity: std::clamp((reveal - .67f) / .33f, 0.f, 1.f))
+                transform(translate_y: (1.f - reveal) * 12.f)
+                hit_test(policy: .none)
+                SidebarTraffic(tick: tick)
+            }
+        }
+        Action(width: 44 + 116 * reveal, height: 40,
+               normal: active ? tone(dark, 0x22385B, 0xDEEAFF) : clear(), run: { about(); }) {
+            node {
+                layout(width: .fill, height: .fill)
+                linear(axis: .horizontal, cross: .center)
+                clip(enabled: true, radius: 7)
+                Spacer(width: 13.5f - 2.5f * reveal)
+                Icon(glyph: fc::Glyph::info, size: 17, color: active ? blue(dark) : sub(dark))
+                Spacer(width: 9)
+                SidebarCaption(reveal: reveal) {
+                    Row(width: std::max(70.f, 112.f - (1.f - reveal) * 96.f)) {
+                        Label(value: page_name(lang, Route::about), size: 13, color: active ? blue(dark) : sub(dark))
+                        Spacer()
+                        Label(value: fc::app_version(), color: tone(dark, 0x8898B2, 0x61738F), size: 12)
+                    }
+                }
+            }
+        }
+        Spacer(height: 13)
+    }
+}
+
+@View Sidebar {
+    @Context theme: UITheme = UITheme::dark_theme()
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    let reveal: Float
+    let tick: Int
+    let page: Route
+    @Event open: (Route) -> Void
+    node {
+        layout(width: sidebar_width(reveal), height: .fill)
+        clip(enabled: true)
+        linear(axis: .vertical, cross: .center)
+        paint(color: daffy_background ? page_panel_bg(dark, true) : tone(dark, 0x151C29, 0xFBFCFF))
+        node {
+            layout(width: .fill, height: 74)
+            linear(axis: .horizontal, cross: .center)
+            window_drag()
+            Spacer(width: theme.font.body > 14 ? 19 - 7 * reveal : 19)
+            Icon(glyph: fc::Glyph::logo, color: fc::rgb(0xFFFFFF), size: 32)
+            Spacer(width: 7)
+            SidebarCaption(reveal: reveal, fade_from: theme.font.body > 14 ? .87f : .81f) {
+                Label(value: "daffy-loong", size: 17.5f, weight: 700, family: "Segoe UI")
+            }
+        }
+        Spacer(height: 8)
+        Column(gap: 5, cross: .center) {
+            NavItem(title: page_name(lang, Route::home), glyph: fc::Glyph::home, reveal: reveal, active: page == Route::home,
+                    run: { open(Route::home); })
+            NavItem(title: page_name(lang, Route::nodes), glyph: fc::Glyph::server, reveal: reveal, active: page == Route::nodes,
+                    run: { open(Route::nodes); })
+            NavItem(title: page_name(lang, Route::traffic), glyph: fc::Glyph::pulse, reveal: reveal, active: page == Route::traffic,
+                    run: { open(Route::traffic); })
+            NavItem(title: page_name(lang, Route::config), glyph: fc::Glyph::sliders, reveal: reveal, active: page == Route::config,
+                    run: { open(Route::config); })
+            NavItem(title: page_name(lang, Route::logs), glyph: fc::Glyph::logs, reveal: reveal, active: page == Route::logs,
+                    run: { open(Route::logs); })
+            NavItem(title: page_name(lang, Route::preferences), glyph: fc::Glyph::gear, reveal: reveal,
+                    active: page == Route::preferences, run: { open(Route::preferences); })
+        }
+        Spacer()
+        SidebarFooter(reveal: reveal, tick: tick, active: page == Route::about, about: { open(Route::about); })
+    }
+}
+
+@View ProxyStatus {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let active: Bool
+    @Event explain: () -> Void
+    Tooltip(text: fc::tr(lang, "shell.preview"), placement: .bottom) {
+        Action(height: 28, gap: 7, pad_x: 12, radius: 14,
+               normal: active ? tone(dark, 0x163B32, 0xDCF7EA) : tone(dark, 0x413522, 0xFFF2CA),
+               hover: active ? tone(dark, 0x1A493D, 0xCAF2DE) : tone(dark, 0x50412A, 0xFFE9A8),
+               run: { explain(); }) {
+            node {
+                layout(width: 7, height: 7)
+                paint(color: active ? tone(dark, 0x53E5A7, 0x0A9C60) : tone(dark, 0xFFCE58, 0xD89600), radius: 4)
+            }
+            Label(value: active ? fc::tr(lang, "shell.active") : fc::tr(lang, "shell.inactive"), size: 12.5f, weight: 500,
+                  color: active ? tone(dark, 0x73EABD, 0x087247) : tone(dark, 0xFFDA79, 0x865A00))
+        }
+    }
+}
+
+@View PrepareStatus {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let phase: fc::PreparePhase
+    @Event setup: () -> Void
+    Tooltip(text: prepare_help(lang, phase), placement: .bottom) {
+        node {
+            layout(height: 28, pad_x: 12)
+            linear(axis: .horizontal, cross: .center, gap: 7)
+            input(enabled: phase != fc::PreparePhase::ready && phase != fc::PreparePhase::preparing,
+                  on_click: { if (phase != fc::PreparePhase::ready && phase != fc::PreparePhase::preparing) setup(); })
+            paint(color: phase == fc::PreparePhase::preparing ? tone(dark, 0x413522, 0xFFF2CA) :
+                          phase != fc::PreparePhase::ready ? tone(dark, 0x46252B, 0xFFE7E9) :
+                          tone(dark, 0x163B32, 0xDCF7EA), radius: 14)
+            transition(enabled: motion, background_color: TweenSpec::ease_out(.18))
+            node {
+                layout(width: 7, height: 7)
+                paint(color: phase == fc::PreparePhase::preparing ? tone(dark, 0xFFCE58, 0xD89600) :
+                              phase != fc::PreparePhase::ready ? tone(dark, 0xFF7F8A, 0xD62F47) :
+                              tone(dark, 0x53E5A7, 0x0A9C60), radius: 4)
+                transition(enabled: motion, background_color: TweenSpec::ease_out(.18))
+            }
+            Label(value: prepare_caption(lang, phase), size: 12.5f, weight: 500,
+                  color: phase == fc::PreparePhase::preparing ? tone(dark, 0xFFDA79, 0x865A00) :
+                         phase != fc::PreparePhase::ready ? tone(dark, 0xFFA8B1, 0xB2243A) :
+                         tone(dark, 0x73EABD, 0x087247))
+        }
+    }
+}
+
+@View SidebarToggle {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let reveal: Float
+    let compact: Bool
+    @Event toggle: () -> Void
+    @State over: Bool = false
+    Tooltip(text: compact ? fc::tr(lang, "shell.expand") : fc::tr(lang, "shell.collapse"), placement: .bottom) {
+        node {
+            layout(width: 35, height: 32)
+            hover_within(on_change: { (inside) => over = inside; })
+            Action(width: 35, run: { toggle(); }) {
+                node {
+                    layout(width: 16, height: 13)
+                    stack(h: .start, v: .center)
+                    border(radius: 2.5, width: 1.5, color: over ? blue(dark) : sub(dark))
+                    transform(scale_x: motion && over ? 1.08f : 1.f, scale_y: motion && over ? 1.08f : 1.f,
+                              pivot_x: .5, pivot_y: .5)
+                    transition(enabled: motion, scale_x: TweenSpec::ease_out(.15), scale_y: TweenSpec::ease_out(.15),
+                               border_color: TweenSpec::linear(.12))
+                    node {
+                        layout(width: 2.5f + 3.5f * reveal, height: 11)
+                        paint(radius: 1.5, color: over ? tone(dark, 0x34547F, 0xC4DAFE) : tone(dark, 0x35445B, 0xDEE6F3))
+                        transform(translate_x: 1)
+                    }
+                    node {
+                        layout(width: 1.5, height: 11)
+                        paint(color: over ? blue(dark) : sub(dark))
+                        transform(translate_x: 2.5f + 3.5f * reveal)
+                        transition(enabled: motion, background_color: TweenSpec::linear(.12))
+                    }
+                }
+            }
+        }
+    }
+}
+
+func notice_color(dark: Bool, level: fc::NoticeLevel) -> Color {
+    if (level == fc::NoticeLevel::error) return tone(dark, 0xFF888F, 0xC02D41);
+    if (level == fc::NoticeLevel::warning) return tone(dark, 0xFFDA70, 0x946100);
+    return tone(dark, 0x86E8B8, 0x0B8057);
+}
+
+@View TitleNoticeLine {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context motion: Bool = true
+    let item: fc::TitleNotice
+    let tint: Color
+    let room: Float
+    let active: Bool
+    @Event retired: () -> Void
+    @State entered: Bool = false
+    node {
+        layout(height: 28)
+        linear(axis: .horizontal, cross: .center, gap: 7)
+        hit_test(policy: .none)
+        timer(enabled: !active, delay_ms: motion ? 185 : 0, on_timeout: { retired(); })
+        layer(opacity: active && (!motion || entered) ? 1.f : 0.f)
+        transform(translate_y: !motion ? 0.f : !active ? -11.f : entered ? 0.f : 11.f)
+        transition(enabled: motion, opacity: TweenSpec::ease_out(active ? .20 : .14),
+                   translate_y: TweenSpec::bezier(active ? .28 : .18, .2f, .76f, .28f, 1.f))
+        node {
+            layout(width: 15, height: 15)
+            stack(h: .center, v: .center)
+            timer(enabled: !entered, delay_ms: 0, on_timeout: { entered = true; })
+            border(radius: 7.5, width: 1.35, color: tint)
+            if (item.level == fc::NoticeLevel::warning) {
+                node { text(content: "!", size: 11, weight: 700, color: tint) }
+            } else {
+                Icon(glyph: item.level == fc::NoticeLevel::success ? fc::Glyph::check : fc::Glyph::close,
+                     size: 11, color: tint)
+            }
+        }
+        node {
+            layout(max_width: std::max(1.f, room - 23.f))
+            Label(value: item.text(lang), size: 13, weight: 500, color: tint)
+        }
+    }
+}
+
+// Deliver through a JMN event so its owner is invalidated at result time,
+// including when the operation completes on a different page.
+@View TitleFeedbackLink {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Event posted: (fc::TitleNotice) -> Void
+    node {
+        timer(delay_ms: 0, on_timeout: {
+            feedback.listen(::jmn::dsl_runtime::bind_view_callback(*this, [this](fc::TitleNotice value) {
+                posted(std::move(value));
+            }));
+        })
+    }
+}
+
+@View TitleNoticeSlot {
+    @Context dark: Bool = true
+    @State messages: fc::TitleMessages = fc::TitleMessages{}
+    @State room: Float = 0
+    node {
+        layout(width: 0, grow: 1, height: 36, margin_left: 12, margin_right: 12,
+               on_resize: { (w, h) => room = w; })
+        stack(h: .end, v: .center)
+        clip(enabled: true)
+        hit_test(policy: .none)
+        TitleFeedbackLink(posted: { (value) => messages = messages.show(value); })
+        node {
+            timer(enabled: messages.current != 0, restart: messages.ticket, delay_ms: messages.duration(),
+                  on_timeout: { messages = messages.hide(); })
+        }
+        for (entry in messages.lines) key(entry.id) {
+            TitleNoticeLine(item: entry, room: room, active: messages.current == entry.id,
+                            tint: notice_color(dark, entry.level), retired: { messages = messages.retire(entry.id); })
+        }
+    }
+}
+
+@View ProfileUpdateLink {
+    @Context profile_sync: fc::ProfileSync = fc::ProfileSync{}
+    @Event changed: (Int) -> Void
+    node {
+        timer(delay_ms: 0, on_timeout: {
+            profile_sync.listen(::jmn::dsl_runtime::bind_view_callback(*this, [this](int value) {
+                changed(value);
+            }));
+        })
+    }
+}
+
+@View ProfileUpdateButton {
+    @Context theme: UITheme = UITheme::dark_theme()
+    @Context profile_sync: fc::ProfileSync = fc::ProfileSync{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    @State phase: Int = 0
+    let compact: Bool
+    node {
+        layout(width: phase == 0 ? 0.f : compact ? 36.f : 136.f * (theme.font.body / 14.f), height: 32)
+        clip(enabled: true)
+        stack(h: .start, v: .center)
+        hit_test(policy: phase == 1 ? .passthrough : .none)
+        input(enabled: phase == 1)
+        layer(opacity: phase == 0 ? 0.f : phase == 2 ? .55f : 1.f)
+        transform(translate_y: phase == 0 ? -6.f : 0.f)
+        transition(enabled: motion, width: TweenSpec::ease_out(.24), opacity: TweenSpec::ease_out(.18),
+                   translate_y: TweenSpec::ease_out(.22))
+        ProfileUpdateLink(changed: { (value) => phase = value; })
+        Tooltip(text: fc::tr(lang, "sync.tip")) {
+            Action(height: 29, pad_x: 8, gap: 4, normal: tone(dark, 0x22385B, 0xE6F0FF),
+                   run: { if (phase == 1) profile_sync.request(); }) {
+                Icon(glyph: fc::Glyph::reload, size: 15, color: blue(dark))
+                if (!compact) {
+                    Label(value: fc::tr(lang, phase == 2 ? "sync.busy" : "sync.update"),
+                          size: 12.5, weight: 600, color: blue(dark))
+                }
+            }
+        }
+    }
+}
+
+@View TitleBar {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let page: Route
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context motion: Bool = true
+    let compact: Bool
+    @Event toggle_sidebar: () -> Void
+    let reveal: Float
+    let proxy_on: Bool
+    let prepare: fc::PreparePhase = fc::PreparePhase::ready
+    @Event setup: () -> Void
+    @Event resize_sidebar: (Float) -> Void
+    @Event explain: () -> Void
+    node {
+        layout(width: .fill, height: tight(window) ? 54 : 66)
+        linear(axis: .horizontal, cross: .center, gap: 2)
+        window_drag()
+        // One reversible width transition drives the icon, rail and every page.
+        node {
+            layout(overlay: true, width: compact ? 1.f : 201.f, height: 1,
+                   on_resize: { (w,h) => resize_sidebar(std::clamp((w - 1.f) / 200.f, 0.f, 1.f)); })
+            transition(enabled: motion, width: TweenSpec::bezier(.34, .32f, .08f, .24f, 1.f))
+            hit_test(policy: .none)
+        }
+        Spacer(width: 15)
+        SidebarToggle(reveal: reveal, compact: compact, toggle: { toggle_sidebar(); })
+        Spacer(width: 6)
+        Label(value: page_name(lang, page), size: 20, weight: 700)
+        TitleNoticeSlot()
+        ProfileUpdateButton(compact: window.width() < 980 && !compact)
+        PrepareStatus(phase: prepare, setup: { setup(); })
+        Spacer(width: 8)
+        ProxyStatus(active: proxy_on, explain: { explain(); })
+        Spacer(width: 13)
+        node { layout(width: 1, height: 16) paint(color: line_color(dark)) }
+        Spacer(width: 9)
+        Action(width: 37, run: { window.minimize(); }) { Icon(glyph: fc::Glyph::minus, size: 17, color: ink(dark)) }
+        Action(width: 37, hover: fc::rgb(0xE04E5A), press: fc::rgb(0xAE3042), run: { window.request_close(); }) {
+            Icon(glyph: fc::Glyph::close, size: 17, color: ink(dark))
+        }
+        Spacer(width: 11)
+    }
+}

@@ -1,0 +1,33 @@
+import "std"
+import "base.jmn"
+
+// A translucent layer would isolate the filter from the page it needs to sample.
+// Animate the filter and tint directly. At rest JMN reuses the filtered snapshot.
+@View ModalGlass {
+    @Context dark: Bool = true
+    let progress: Float
+    node {
+        layout(width: .fill, height: .fill)
+        hit_test(policy: .none)
+        backdrop_filter(effects: [Blur(7.f * progress), Saturation(1.f + .14f * progress)], sampling: .snapshot)
+        paint(color: fc::rgb(0x040B19, (dark ? .47f : .235f) * progress))
+    }
+}
+
+@View DialogBackdrop {
+    @Context motion: Bool = true
+    let shown: Bool
+    @State fraction: Float = 0
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .stretch, v: .stretch)
+        hit_test(policy: .none)
+        // The layout tween shares the dialog clock and reverses if dismissed early.
+        node {
+            layout(overlay: true, width: shown ? 101.f : 1.f, height: 1,
+                   on_resize: { (w,h) => fraction = std::clamp((w - 1.f) / 100.f, 0.f, 1.f); })
+            transition(enabled: motion, width: TweenSpec::ease_in_out(.17))
+        }
+        ModalGlass(progress: motion ? fraction : 1.f)
+    }
+}

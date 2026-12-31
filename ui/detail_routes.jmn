@@ -1,0 +1,125 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import "daily.jmn"
+import "route_views.jmn"
+import "services.jmn"
+import cpp "group_view.h"
+import cpp "service_model.h"
+
+func detail_tabs(groups: Bool) -> List<Int> {
+    if (groups) return {0, 1, 2};
+    return {0, 1, 2, 3, 4};
+}
+
+@View DetailTabs {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let groups: Bool
+    let tab: Int
+    @Event pick: (Int) -> Void
+    node {
+        layout(pad: 3)
+        stack(h: .start, v: .start)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x111725, groups ? 0xEDF2F9 : 0xE9F0F9)), radius: 9)
+        node {
+            layout(width: 58, height: 24)
+            paint(color: tone(dark, 0x283F67, 0xFFFFFF), radius: 6)
+            transform(translate_x: tab * 60.f)
+            transition(enabled: motion, translate_x: SpringSpec::smooth())
+        }
+        Row(gap: 2) {
+            for (idx in detail_tabs(groups)) key(idx) {
+                Action(width: 58, height: 24, radius: 6,
+                       hover: tab == idx ? clear() : tone(dark, 0x202A3D, 0xDCE6F7), run: { pick(idx); }) {
+                    Label(value: groups ? (idx == 0 ? fc::tr(lang, "home.all") : idx == 1 ? fc::tr(lang, "home.custom") : fc::tr(lang, "home.nodes")) : fc::service_category(lang, idx),
+                          size: 12, weight: tab == idx ? 600 : 400, color: tab == idx ? blue(dark) : sub(dark))
+                }
+            }
+        }
+    }
+}
+
+// Retain the outgoing grid and its scroll position until the slide ends.
+// Unmount it afterwards so the next visit starts at the top.
+func mounted_detail(id: Int, current: Int, previous: Int) -> List<Int> {
+    if (id == current || id == previous) return {id};
+    return {};
+}
+
+@View DetailPages {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let groups: Bool
+    let wide: Float
+    let home: fc::Home
+    let mode: Int
+    let checks: fc::Checks
+    @Event layout_change: (Int) -> Void
+    @Event edit: (fc::Home) -> Void
+    @Event sheet: (fc::GroupSheet) -> Void
+    @Event test: (Int) -> Void
+    @State tab: Int = 0
+    @State current: Int = 0
+    @State previous: Int = 0
+    @State revision: Int = 0
+    @State distance: Float = 0
+
+    Column(width: .fill, height: .fill, gap: !groups && tight(window) ? 10 : 14) {
+        Row(width: .fill, height: groups ? 36 : 30, gap: groups ? 8 : 10) {
+            DetailTabs(groups: groups, tab: tab, pick: { (idx) => tab = idx; })
+            Spacer()
+            if (groups) {
+                Label(value: fc::tf(lang, "home.route.pinCount", home.favorites.size(), fc::favorite_limit),
+                      color: sub(dark), size: 12.5)
+                RouteViewPicker(chosen: mode, cell: wide >= 736 ? (lang == fc::Language::en ? 110.f : 76.f) : 32.f,
+                                choose: { (next) => layout_change(next); })
+            } else {
+                if (wide >= 680) {
+                    Label(value: fc::tr(lang, "speed.https"), color: sub(dark), size: 12)
+                    node { layout(width: 1, height: 12) paint(color: line_color(dark)) }
+                }
+                Label(value: fc::tf(lang, "home.service.count", fc::service_indices(tab).size()), size: 12, color: sub(dark))
+            }
+        }
+        node {
+            layout(width: .fill, height: 0, grow: 1, on_resize: { (w,h) => distance = w + 14; })
+            stack(h: .stretch, v: .stretch)
+            clip(enabled: true)
+            // Like SourcePages, reverse in place, or finish the current pair
+            // before moving to the latest requested tab when clicking ahead.
+            node {
+                timer(enabled: current != tab && (current == previous || previous == tab || !motion),
+                      delay_ms: 0, on_timeout: {
+                          previous = motion ? current : tab;
+                          current = tab;
+                          revision = revision + 1;
+                      })
+            }
+            timer(enabled: current != previous, restart: revision, delay_ms: 355, on_timeout: { previous = current; })
+            for (id in detail_tabs(groups)) key(id) {
+                node {
+                    layout(width: .fill, height: .fill)
+                    linear(axis: .vertical, cross: .stretch)
+                    transform(translate_x: id == current ? 0.f : id < current ? -distance : distance)
+                    transition(enabled: motion && current != previous && (id == current || id == previous),
+                               translate_x: TweenSpec::bezier(0.34, 0.18f, 0.80f, 0.24f, 1.f))
+                    input(enabled: id == current && current == tab)
+                    hit_test(policy: id == current && current == tab ? .passthrough : .none)
+                    for (page in mounted_detail(id, current, previous)) key(page) {
+                        if (groups) {
+                            RouteLayouts(home: home, wide: wide, tab: page, mode: mode,
+                                         edit: { (next) => edit(next); }, sheet: { (next) => sheet(next); })
+                        } else {
+                            ServiceDetails(home: home, checks: checks, wide: wide, category: page,
+                                           test: { (site) => test(site); })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

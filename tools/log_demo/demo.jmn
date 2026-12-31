@@ -1,0 +1,94 @@
+import "std"
+import "../../ui/base.jmn"
+import "../../ui/logs.jmn"
+import cpp "samples.h"
+import cpp "log_style.h"
+
+func demo_indices(count: Int) -> List<Int> {
+    std::vector<int> indices;
+    for (int i = 0; i < count; ++i) indices.push_back(i);
+    return indices;
+}
+
+@View DemoSelector {
+    let labels: List<String>
+    let selected: Int
+    let step: Float = 55
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: step * labels.size() + 6, height: 34, pad: 3)
+        stack(h: .start, v: .center)
+        paint(color: panel_bg(true), radius: 9)
+        node {
+            layout(width: step, height: 28)
+            paint(color: fc::rgb(0x293F65), radius: 7)
+            transform(translate_x: step * selected)
+            transition(translate_x: SpringSpec::smooth())
+            hit_test(policy: .none)
+        }
+        Row(height: 28) {
+            for (i in demo_indices(int(labels.size()))) key(i) {
+                Action(width: step, height: 28, hover: fc::rgb(0x609AFF, .08f), run: { choose(i); }) {
+                    Label(value: labels[i], size: 13, weight: selected == i ? 600 : 500,
+                          color: selected == i ? blue(true) : sub(true))
+                }
+            }
+        }
+    }
+}
+
+@View DemoPage {
+    @State book: fc::Logbook = fc::demo::initial()
+    @State rate: Int = 1
+    @State style: fc::LogStyle = fc::LogStyle::side
+    node {
+        layout(width: .fill, height: .fill, pad_bottom: 20)
+        linear(axis: .vertical, cross: .stretch)
+        // The real log view handles pausing and filtering. Keep producing
+        // records during a pause and after clear or rollover.
+        timer(restart: int(book.serial % 10000) * 4 + rate,
+              delay_ms: std::array{1200, 500, 175, 620}[rate], on_timeout: {
+                  auto next = book;
+                  for (int i = 0; i < (rate == 3 ? 4 : 1); ++i) fc::demo::append(next);
+                  book = std::move(next);
+              })
+        node {
+            layout(width: .fill, height: 64, pad_x: 24)
+            linear(axis: .horizontal, cross: .center, gap: 9)
+            window_drag()
+            Icon(glyph: fc::Glyph::flask, color: blue(true), size: 22)
+            Label(value: "日志动效演示", size: 18, weight: 700)
+            Label(value: "离线模拟", size: 12.5, color: sub(true))
+            Spacer()
+            DemoSelector(labels: std::vector<std::string>{"慢速", "常速", "快速", "连发"}, selected: rate,
+                         step: window.width() < 740 ? 44.f : 55.f, choose: { (i) => rate = i; })
+            Spacer(width: 4)
+            node { layout(width: 1, height: 16) paint(color: line_color(true)) }
+            Action(width: 32, run: { window.minimize(); }) {
+                Icon(glyph: fc::Glyph::minus, size: 17, color: ink(true))
+            }
+            Action(width: 32, hover: fc::rgb(0xE04E5A), press: fc::rgb(0xAE3042), run: { window.request_close(); }) {
+                Icon(glyph: fc::Glyph::close, size: 17, color: ink(true))
+            }
+        }
+        node {
+            layout(width: .fill, grow: 1)
+            stack(h: .stretch, v: .stretch)
+            provide(current: Route::logs, previous: Route::logs) {
+                LogRoute(book: book, wide: window.width() - 48, style: style, choose_style: { (next) => style = next; }, erase: {
+                    auto next = book;
+                    next.rows.clear();
+                    book = std::move(next);
+                })
+            }
+        }
+    }
+}
+
+@Application(theme: theme_for(true)) LogDemo {
+    Window(title: "daffy-loong · 日志动效演示", style: .borderless, resizable: true,
+           initial_width: 912, initial_height: 720, min_width: 680, min_height: 480,
+           background: canvas_bg(true)) {
+        DemoPage()
+    }
+}

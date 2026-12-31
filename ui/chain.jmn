@@ -1,0 +1,376 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import cpp "chain_edit.h"
+import cpp "home_proxy.h"
+import cpp "artwork.h"
+
+// Give each hop a city label when space allows, then use its catalog code.
+// Even at minimum width the full order stays visible.
+func chain_detail(wide: Float, tall: Float, count: Int) -> Int {
+    // Title, edit action, route endpoints and one extra arrow stay fixed.
+    const auto space = (wide - (wide < 720 ? 302.f : 348.f)) / count;
+    if (space >= 170.f && tall >= 76.f) return 2;
+    if (space >= 98.f) return 1;
+    return 0;
+}
+
+@View ChainLink {
+    @Context dark: Bool = true
+    Row(grow: 1, height: 18) {
+        node {
+            layout(grow: 1, height: 1, margin_right: -7)
+            paint(color: tone(dark, 0x576E93, 0x9FB8DC))
+        }
+        Icon(glyph: fc::Glyph::right, size: 13, color: tone(dark, 0x7188AC, 0x7293C3))
+    }
+}
+
+@View ChainEnd {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let start: Bool
+    let show_name: Bool
+    Column(cross: .center, gap: 4) {
+        Icon(glyph: start ? fc::Glyph::monitor : fc::Glyph::globe, size: 19, color: sub(dark))
+        if (show_name) { Label(value: start ? fc::tr(lang, "home.wire.device") : fc::tr(lang, "home.chain.destination"), size: 11.5, color: sub(dark)) }
+    }
+}
+
+@View ChainHop {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let step: fc::ChainStep
+    let detail: Int
+    @Event pick: () -> Void
+    Action(height: detail == 2 ? 54 : 34, pad_x: detail == 0 ? 9 : 12, gap: 9,
+           radius: 9, normal: step.exit ? tone(dark, 0x153934, 0xE0F7F2) : tone(dark, 0x21324D, 0xEBF2FF),
+           hover: step.exit ? tone(dark, 0x1B4943, 0xC5F0E6) : tone(dark, 0x2B446A, 0xD8E8FF),
+           run: { pick(); }) {
+        if (detail == 2) {
+            node {
+                layout(width: 32, height: 30)
+                stack(h: .center, v: .center)
+                paint(color: step.exit ? tone(dark, 0x205248, 0xC1EEE5) : tone(dark, 0x304C78, 0xD3E4FE), radius: 7)
+                Label(value: step.endpoint().code, size: 12, weight: 700, color: step.exit ? green(dark) : blue(dark))
+            }
+            Column(cross: .start, gap: 2) {
+                Label(value: step.label(lang), weight: 600, size: 13.5)
+                Row(gap: 3) {
+                    Label(value: step.role(lang) + " ·", size: 11, color: step.exit ? green(dark) : sub(dark))
+                    Label(value: fc::latency_text(step.endpoint().delay), size: 11,
+                          color: step.endpoint().delay > 0 ? latency_color(dark, step.endpoint().delay) :
+                                 step.exit ? green(dark) : sub(dark))
+                }
+            }
+        } else {
+            Label(value: detail == 1 ? step.label(lang) : step.endpoint().code, weight: 600, size: 13,
+                  color: step.exit ? green(dark) : blue(dark))
+        }
+    }
+}
+
+@View ChainRail {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let home: fc::Home
+    let detail: Int
+    let tall: Float
+    @Event pick: (Int) -> Void
+
+    Row(grow: 1, gap: detail == 0 ? 3 : 7, height: .fill) {
+        ChainEnd(start: true, show_name: tall >= 76)
+        ChainLink()
+        if (home.relays.empty()) {
+            Action(height: 34, pad_x: 10, normal: tone(dark, 0x202C41, 0xF1F6FE),
+                   run: { pick(-1); }) {
+                Label(value: fc::tr(lang, "home.chain.addRelay"), color: blue(dark), size: 13, weight: 500)
+            }
+            ChainLink()
+        }
+        for (hop in fc::chain_steps(fc::chain_path(home))) key(hop.endpoint().id) {
+            Tooltip(text: hop.role(lang) + " · " + fc::endpoint_label(lang, hop.endpoint()) + " · " + hop.endpoint().protocol) {
+                ChainHop(step: hop, detail: detail, pick: { pick(hop.position); })
+            }
+            ChainLink()
+        }
+        ChainEnd(start: false, show_name: tall >= 76)
+    }
+}
+
+@View GripDots {
+    let tint: Color
+    Column(gap: 2.5) {
+        node { layout(width: 2.5, height: 2.5) paint(color: tint, radius: 2) }
+        node { layout(width: 2.5, height: 2.5) paint(color: tint, radius: 2) }
+        node { layout(width: 2.5, height: 2.5) paint(color: tint, radius: 2) }
+    }
+}
+
+// Keep the hit targets mounted until pointer-up. Using the window coordinate
+// keeps the drop position stable as the ordered rows shift under the pointer.
+@View ChainGrip {
+    @Context dark: Bool = true
+    let pos: Int
+    let count: Int
+    let step: Float = 50
+    @Event preview: (Int) -> Void
+    @Event drop: (Int) -> Void
+    @State held: Bool = false
+    @State start_y: Float = 0
+    node {
+        layout(width: 28, height: std::min(44.f, step - 2))
+        stack(h: .center, v: .center)
+        hit_test(policy: .opaque)
+        cursor(style: .hand)
+        pointer(on_event: { (ev) =>
+            if (ev.phase == PointerPhase::Down && ev.button == PointerButton::Left) {
+                start_y = ev.position.y;
+                held = true;
+                preview(pos);
+            } else if (held && ev.phase == PointerPhase::Cancel) {
+                held = false;
+                preview(-1);
+            } else if (held) {
+                const int target = std::clamp(pos + int(std::round((ev.position.y - start_y) / step)), 0, count - 1);
+                if (ev.phase == PointerPhase::Move) preview(target);
+                if (ev.phase == PointerPhase::Up && ev.button == PointerButton::Left) {
+                    held = false;
+                    drop(target);
+                }
+            }
+        })
+        Row(gap: 2.5) {
+            GripDots(tint: held ? blue(dark) : sub(dark))
+            GripDots(tint: held ? blue(dark) : sub(dark))
+        }
+    }
+}
+
+func order_shift(pos: Int, from: Int, to: Int, step: Float) -> Float {
+    if (from < 0 || to < 0 || from == to) return 0.f;
+    if (pos == from) return (to - from) * step;
+    if (pos > from && pos <= to) return -step;
+    if (pos < from && pos >= to) return step;
+    return 0.f;
+}
+
+@View StepAction {
+    @Context dark: Bool = true
+    let title: String
+    let glyph: fc::Glyph
+    let enabled: Bool
+    @Event run: () -> Void
+    if (enabled) {
+        Tooltip(text: title) {
+            Action(width: 28, height: 30, run: { run(); }) {
+                Icon(glyph: glyph, size: 16)
+            }
+        }
+    } else {
+        Stack(width: 28, height: 30) {
+            Icon(glyph: glyph, size: 16, color: tone(dark, 0x414D61, 0xCAD3E1))
+        }
+    }
+}
+
+@View ChainOrder {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let draft: fc::ChainDraft
+    @Event change: (fc::ChainDraft) -> Void
+    @State dragging: Int = -1
+    @State target: Int = -1
+
+    Column(grow: 1, height: .fill, gap: 6) {
+        Row(height: 32, width: .fill) {
+            Label(value: fc::tr(lang, "home.chain.order"), weight: 600)
+            Spacer()
+            if (draft.can_add()) {
+                Action(height: 28, pad_x: 9, normal: draft.focus < 0 ? tone(dark, 0x223A61, 0xE4EEFF) : clear(),
+                       run: { change(draft.select(-1)); }) {
+                    Label(value: fc::tr(lang, "home.chain.addRelay"), size: 12.5, weight: 500, color: blue(dark))
+                }
+            }
+        }
+        ScrollView(height: 295, gap: 6, chain: false, elastic: motion, show_bars: true) {
+            for (step in fc::chain_steps(draft.path)) key(step.endpoint().id) {
+                node {
+                    layout(width: .fill, height: 44, pad_x: 5)
+                    linear(axis: .horizontal, cross: .center)
+                    paint(color: draft.focus == step.position || dragging == step.position ?
+                                 tone(dark, 0x20385C, 0xEBF3FF) : tone(dark, 0x1D293C, 0xF3F6FB), radius: 9)
+                    border(color: draft.focus == step.position || dragging == step.position ?
+                                  blue(dark) : clear(), radius: 9, width: 1)
+                    transform(translate_y: order_shift(step.position, dragging, target, 50.f))
+                    ChainGrip(pos: step.position, count: int(draft.path.size()),
+                              preview: { (to) => dragging = to < 0 ? -1 : step.position; target = to; },
+                              drop: { (to) => dragging = -1; target = -1; change(draft.move(step.position, to)); })
+                    Action(grow: 1, height: 36, pad_x: 5, start: true, gap: 9,
+                           run: { change(draft.select(step.position)); }) {
+                        Row(width: 49) {
+                            Label(value: step.role(lang), color: step.exit ? green(dark) : blue(dark), weight: 500, size: 12)
+                        }
+                        Label(value: step.label(lang), size: 13.5, weight: 500)
+                    }
+                    StepAction(title: fc::tr(lang, "home.chain.up"), glyph: fc::Glyph::up, enabled: step.position > 0,
+                               run: { change(draft.move(step.position, step.position - 1)); })
+                    StepAction(title: fc::tr(lang, "home.chain.down"), glyph: fc::Glyph::down, enabled: !step.exit,
+                               run: { change(draft.move(step.position, step.position + 1)); })
+                    if (step.exit) { Spacer(width: 28) }
+                    else {
+                        StepAction(title: fc::tr(lang, "home.chain.remove"), glyph: fc::Glyph::close, enabled: true,
+                                   run: { change(draft.remove(step.position)); })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View ChainChoice {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let item: fc::ChainStep
+    let focus: Int
+    @Event pick: () -> Void
+    node {
+        layout(width: .fill, height: 46)
+        input(enabled: item.position < 0 || (focus >= 0 && focus != item.position))
+        linear(axis: .horizontal, cross: .center)
+        Action(grow: 1, height: 46, gap: 11, pad_x: 9, start: true, run: { pick(); }) {
+            node {
+                layout(width: 33, height: 30)
+                stack(h: .center, v: .center)
+                paint(color: tone(dark, 0x263750, 0xE6EEFB), radius: 7)
+                Label(value: item.endpoint().code, size: 12, color: blue(dark), weight: 600)
+            }
+            Column(grow: 1, cross: .start, gap: 1) {
+                Label(value: fc::endpoint_label(lang, item.endpoint()), size: 13.5, weight: 500,
+                      color: item.position < 0 || focus >= 0 ? ink(dark) : sub(dark))
+                Label(value: item.endpoint().retired ? fc::tr(lang, "feed.removed") : fc::subscription_label(lang, fc::subscriptions()[item.endpoint().source]) + " · " + item.endpoint().protocol,
+                      color: sub(dark), size: 11.5)
+            }
+            if (item.position >= 0 && (focus < 0 || focus == item.position)) {
+                Label(value: item.role(lang), size: 12, color: item.exit ? green(dark) : sub(dark))
+            } else {
+                if (focus >= 0) {
+                    Label(value: item.position < 0 ? fc::tr(lang, "home.chain.replace") : fc::tr(lang, "home.chain.swap"), size: 12, color: blue(dark))
+                }
+                else { Label(value: "＋", size: 17, color: blue(dark)) }
+            }
+        }
+    }
+}
+
+@View ChainBody {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let draft: fc::ChainDraft
+    @Event change: (fc::ChainDraft) -> Void
+    Row(width: .fill, gap: 18, height: 333, cross: .stretch) {
+        ChainOrder(draft: draft, change: { (next) => change(next); })
+        node { layout(width: 1, height: .fill) paint(color: line_color(dark)) }
+        Column(width: 312, gap: 4) {
+            Row(height: 32) { Label(value: draft.heading(lang), weight: 600) }
+            ScrollView(height: 297, gap: 4, chain: false, elastic: motion, show_bars: true) {
+                for (item in draft.choices()) key(item.endpoint().id) {
+                    ChainChoice(item: item, focus: draft.focus,
+                                pick: { change(draft.choose(item.node)); })
+                }
+            }
+        }
+    }
+}
+
+@View ChainEditor {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let draft: fc::ChainDraft
+    let warning: String
+    @Event change: (fc::ChainDraft) -> Void
+    @Event cancel: () -> Void
+    @Event save: () -> Void
+
+    Dialog(max_width: 754, pad: 22, gap: 16, on_close: { cancel(); },
+           scrim_color: fc::rgb(0x040B19, dark ? 0.67f : 0.36f)) {
+        header {
+            Row(width: .fill, height: 32, gap: 10) {
+                SectionTitle(title: fc::tr(lang, "home.chain.edit"), glyph: fc::Glyph::connections)
+                Spacer()
+                Action(width: 30, height: 30, run: { cancel(); }) {
+                    Icon(glyph: fc::Glyph::close, size: 17)
+                }
+            }
+        }
+        ChainBody(draft: draft, change: { (next) => change(next); })
+        footer {
+            Hairline()
+            Spacer(height: 14)
+            Row(width: .fill, gap: 10, height: 36) {
+                Label(value: warning.empty() ? fc::tr(lang, "home.chain.hint") : warning,
+                      color: warning.empty() ? sub(dark) : tone(dark, 0xFF9673, 0xBB4625), size: 12.5)
+                Spacer()
+                Action(width: 74, height: 35, normal: tone(dark, 0x273348, 0xEDF2F9), run: { cancel(); }) {
+                    Label(value: fc::tr(lang, "home.cancel"), size: 13.5, weight: 500)
+                }
+                Action(width: 88, height: 35, normal: fc::rgb(0x3578EF),
+                       hover: fc::rgb(0x478AFF), press: fc::rgb(0x2867CB), run: { save(); }) {
+                    Label(value: fc::tr(lang, "home.save"), size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+                }
+            }
+        }
+    }
+}
+
+@View ChainCard {
+    @Context daffy_background: Bool = false
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let home: fc::Home
+    let wide: Float
+    let tall: Float
+    @Event edit: (fc::Home) -> Void
+    @State draft: fc::ChainDraft = fc::ChainDraft{}
+    @State editing: Bool = false
+    @State warning: String = ""
+
+    node {
+        layout(width: .fill, height: tall, pad_x: wide < 720 ? 14 : 20)
+        linear(axis: .horizontal, cross: .center, gap: wide < 720 ? 12 : 20)
+        paint(color: page_panel_bg(dark, daffy_background), radius: 13)
+        border(color: page_panel_edge(dark, daffy_background), radius: 13, width: 1)
+        Column(cross: .start, gap: 5) {
+            SectionTitle(title: fc::tr(lang, "home.chain.title"), glyph: fc::Glyph::connections)
+            if (tall >= 76 || home.mode == fc::ProxyMode::direct) {
+                Label(value: home.mode == fc::ProxyMode::direct ? fc::tr(lang, "home.chain.disabled") :
+                             home.relays.empty() ? fc::tr(lang, "home.chain.single") : fc::tf(lang, "home.chain.relayCount", home.relays.size()),
+                      size: 12, color: sub(dark))
+            }
+        }
+        node { layout(width: 1, height: tall >= 76 ? 40 : 28) paint(color: line_color(dark)) }
+        ChainRail(home: home, tall: tall, detail: chain_detail(wide, tall, int(home.relays.size()) + 1),
+                  pick: { (pos) => draft = fc::edit_chain(home, pos); warning = ""; editing = true; })
+        Action(height: 32, pad_x: 7, gap: 5,
+               run: { draft = fc::edit_chain(home, -1); warning = ""; editing = true; }) {
+            Label(value: fc::tr(lang, "home.edit"), size: 13, weight: 500, color: blue(dark))
+            Icon(glyph: fc::Glyph::right, size: 14, color: blue(dark))
+        }
+        if (editing) {
+            ChainEditor(draft: draft, warning: warning,
+                        change: { (next) => draft = next; },
+                        cancel: { editing = false; },
+                        save: {
+                            if (!fc::home_proxy().allow_change(feedback)) return;
+                            const auto next = draft.save();
+                            edit(next);
+                            if (!next.saved) warning = fc::tr(lang, "home.chain.readError");
+                            else if (fc::chain_path(next) != draft.path) warning = fc::tr(lang, "home.chain.changed");
+                            else editing = false;
+                        })
+        }
+    }
+}

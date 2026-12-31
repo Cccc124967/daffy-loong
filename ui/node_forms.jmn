@@ -1,0 +1,295 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import "node_tools.jmn"
+import "node_dialog.jmn"
+import "node_fields.jmn"
+import "config_dialog.jmn"
+import cpp "form_flight.h"
+import cpp "node_draft.h"
+
+@View ImportPicker {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let manual: Bool
+    @Event pick: (Bool) -> Void
+    @Event focus_form: () -> Void
+    @State shown: Bool = false
+    node {
+        layout(width: .fill, pad: 3)
+        stack(h: .start, v: .start)
+        // Request focus only after the new name input has been mounted.
+        timer(enabled: manual != shown, delay_ms: 0, on_timeout: { shown = manual; focus_form(); })
+        paint(color: tone(dark, 0x111725, 0xE9F0F9), radius: 9)
+        node {
+            layout(width: 214, height: 30)
+            paint(color: tone(dark, 0x283F67, 0xFFFFFF), radius: 7)
+            transform(translate_x: manual ? 216 : 0)
+            transition(enabled: motion, translate_x: SpringSpec::smooth())
+        }
+        Row(gap: 2) {
+            for (is_node in std::array{0,1}) key(is_node) {
+                Action(width: 214, height: 30, hover: clear(), run: { pick(is_node != 0); }) {
+                    Label(value: is_node ? fc::tr(lang, "home.node.manual") : fc::tr(lang, "home.node.feedUrl"), size: 13,
+                          weight: manual == bool(is_node) ? 600 : 400,
+                          color: manual == bool(is_node) ? blue(dark) : sub(dark))
+                }
+            }
+        }
+    }
+}
+
+// Only the fields scroll. The title, validation message and buttons remain
+// visible even at the minimum window size with large type.
+@View NodeFormBody {
+    @Context motion: Bool = true
+    @Context dark: Bool = true
+    @State bar: ScrollMetrics
+    @State fields_height: Float = 0
+    @Content children
+    node {
+        // Measure inside the scroll area so switching methods can resize the
+        // dialog smoothly, even if the window caps the final visible height.
+        layout(width: .fill, height: fields_height > 0 ? fields_height + 8.f : .auto,
+               grow: 1, margin_left: -4, margin_right: -12, margin_y: -4)
+        transition(enabled: motion && fields_height > 0, height: TweenSpec::bezier(0.30, 0.19f, 0.79f, 0.31f, 1.f))
+        linear(axis: .vertical, cross: .stretch)
+        ScrollView(height: .auto, grow: 1, chain: false, elastic: motion, pad: 4,
+                   offset_y: bar.y, on_metrics: { (m) => bar = m; }) {
+            bars {
+                ScrollBar(metrics: bar, thickness: bar.max_y > 1 ? 4 : 0, track_color: clear(),
+                          thumb_color: tone(dark, 0x465671, 0xC1D0E7), on_seek: { (y) => bar.y = y; })
+            }
+            node {
+                layout(width: .fill, pad_right: 8,
+                       on_resize: { (w,h) => fields_height = h; })
+                linear(axis: .vertical, cross: .stretch)
+                children()
+            }
+        }
+    }
+}
+
+@View FeedSpinner {
+    @Context motion: Bool = true
+    @Context dark: Bool = true
+    @State turns: Int = 0
+    node {
+        layout(width: 15, height: 15)
+        timer(enabled: motion, restart: turns, delay_ms: turns == 0 ? 0 : 780, on_timeout: { turns = turns + 1; })
+        transform(rotation_deg: 360.f * turns, pivot_x: .5, pivot_y: .5)
+        transition(enabled: motion, rotation_deg: TweenSpec::linear(.78))
+        Icon(glyph: fc::Glyph::reload, size: 15, color: blue(dark))
+    }
+}
+
+@View NodeFormHint {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let loading: Bool
+    let local: Bool
+    let problem: String
+    let subscription: fc::NodeDraft
+    Row(width: .fill, height: 20, gap: 7) {
+        if (loading) {
+            FeedSpinner()
+        } else {
+            Icon(glyph: fc::Glyph::info, size: 15, color: sub(dark))
+        }
+        if (loading) {
+            Label(value: fc::tr(lang, subscription.from_file ? "feed.reading" : "feed.loading"), color: blue(dark), size: 12.5)
+        } else if (!problem.empty()) {
+            Label(value: problem, size: 12.5, color: tone(dark, 0xFF9C7E, 0xBB4127))
+        } else {
+            Label(value: local ? fc::tr(lang, "home.node.localNotice") :
+                                 fc::tr(lang, subscription.from_file ? "feed.fileHint" :
+                                     subscription.insecure() ? "feed.plain" : "home.node.feedNotice"),
+                  size: 12.5, color: sub(dark))
+        }
+    }
+}
+
+@View ManagementFooter {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let home: fc::Home
+    let draft: fc::NodeDraft
+    let problem: String
+    let loading: Bool
+    let confirming: Bool
+    @Event confirm: (Bool) -> Void
+    @Event submit: (Bool) -> Void
+    @Event dismiss: () -> Void
+    node {
+        layout(width: .fill, height: confirming ? 54 : 0)
+        clip(enabled: true)
+        layer(opacity: confirming ? 1.f : 0.f)
+        transition(enabled: motion, height: TweenSpec::ease_out(.22), opacity: TweenSpec::ease_out(.18))
+        Column(width: .fill, gap: 6) {
+            Label(value: fc::tf(lang, "home.node.confirm", draft.original_name), size: 13.5, weight: 600,
+                  color: tone(dark, 0xFF9C7E, 0xBB4127))
+            Label(value: fc::removal_impact(lang, home, draft), size: 12.5, color: sub(dark))
+        }
+    }
+    if (!confirming || !problem.empty()) {
+        NodeFormHint(loading: loading, local: draft.target.starts_with("n"), problem: problem, subscription: draft)
+        Spacer(height: 12)
+    }
+    Hairline()
+    Spacer(height: 12)
+    Row(width: .fill, height: 36, gap: 10) {
+        if (!confirming && !loading) {
+            Action(height: 35, pad_x: 11, gap: 6, normal: tone(dark, 0x402831, 0xFFEEEE),
+                   run: { confirm(true); }) {
+                Icon(glyph: fc::Glyph::trash, size: 15, color: tone(dark, 0xFF9C7E, 0xBB4127))
+                Label(value: fc::tr(lang, "config.action.delete"), size: 13, weight: 500,
+                      color: tone(dark, 0xFF9C7E, 0xBB4127))
+            }
+        }
+        Spacer()
+        Action(width: 76, height: 35, normal: tone(dark, 0x273348, 0xEDF2F9), run: {
+            if (confirming) confirm(false);
+            else dismiss();
+        }) {
+            Label(value: fc::tr(lang, "home.cancel"), size: 13.5, weight: 500)
+        }
+        Action(width: 126, height: 35, normal: confirming ? fc::rgb(0xCB4247) : fc::rgb(0x3578EF),
+               hover: confirming ? fc::rgb(0xDC5050) : fc::rgb(0x478AFF), run: { submit(confirming); }) {
+            Label(value: fc::tr(lang, confirming ? "config.action.confirm_delete" :
+                  loading ? "feed.importing" : "config.action.save"),
+                  size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+        }
+    }
+}
+
+// Editing uses the same protocol fields and protected-storage path as adding.
+// The form remains mounted behind the animated confirmation, so cancelling
+// a deletion never loses a partially typed edit.
+@View ManageEntry {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let home: fc::Home
+    let draft: fc::NodeDraft
+    let problem: String
+    let loading: Bool
+    let closing: Bool
+    @Event change: (fc::NodeDraft) -> Void
+    @Event submit: (Bool) -> Void
+    @Event dismiss: () -> Void
+    @Event retired: () -> Void
+    @State confirming: Bool = false
+    ConfigDialog(max_width: 500, pad: 22, gap: tight(window) ? 11 : 15,
+                 closing: closing, retired: { retired(); }) {
+        header {
+            Row(width: .fill, height: 32) {
+                SectionTitle(title: fc::tr(lang, draft.target.starts_with("n") ? "home.node.edit" : "home.node.feedEdit"),
+                             glyph: draft.target.starts_with("n") ? fc::Glyph::sliders : fc::Glyph::gear)
+                Spacer()
+                Action(width: 30, height: 30, run: { dismiss(); }) {
+                    Icon(glyph: fc::Glyph::close, size: 17)
+                }
+            }
+        }
+        node {
+            layout(width: .fill)
+            linear(axis: .vertical, cross: .stretch, gap: 9)
+            input(enabled: !loading && !confirming)
+            layer(opacity: loading || confirming ? .6f : 1.f)
+            transition(enabled: motion, opacity: TweenSpec::ease_out(.16))
+            if (draft.target.starts_with("n")) {
+                LocalFields(draft: draft, focus_name: 0, change: { (next) => change(next); },
+                            submit: { if (!confirming) submit(false); })
+            } else if (!draft.previous_snapshot.empty()) {
+                SubscriptionFields(draft: draft, focus_name: 0, prefer_link: false,
+                                   change: { (next) => change(next); }, submit: { if (!confirming) submit(false); })
+            } else {
+                FormLabel(title: fc::tr(lang, "home.node.feedName"))
+                TextField(value: draft.name, autofocus: true, max_length: 24, clearable: true,
+                          on_change: { (v) => auto next = draft; next.name = v; change(next); },
+                          on_submit: { (v) => if (!confirming) submit(false); })
+            }
+        }
+        footer {
+            ManagementFooter(home: home, draft: draft, loading: loading, problem: problem, confirming: confirming,
+                             confirm: { (v) => confirming = v; }, submit: { (remove) => submit(remove); },
+                             dismiss: { dismiss(); })
+        }
+    }
+}
+
+@View NodeForm {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    @Context font_scale: Float = 1
+    let local: Bool
+    let empty_add: Bool
+    let preset: String
+    let origin_gone: Bool
+    let metrics: fc::NodeMetrics
+    let closing: Bool
+    let loading: Bool
+    let problem: String
+    @Event dismiss: () -> Void
+    @Event retired: () -> Void
+    @Event submit: (fc::NodeDraft, Bool) -> Void
+    @State manual: Bool = false
+    @State focus_name: Int = 0
+    @State draft: fc::NodeDraft = fc::NodeDraft::manual()
+    @State subscription: std::optional<fc::NodeDraft> = std::nullopt
+    @State attempted: Bool = false
+    @State extent: Float = fc::FormFlight::launch_width
+    @State tall: Float = 0
+
+    NodeDialog(kind: local ? NodeOperation::add : NodeOperation::subscribe, tall: tall, closing: closing,
+               origin_gone: origin_gone,
+               pose: fc::FormFlight(window.width(), window.height(), metrics, local, empty_add,
+                                    motion ? extent : fc::FormFlight::width, tall, font_scale),
+               measure_width: { (w) => extent = w; }, measure_height: { (h) => tall = h; },
+               dismiss: { dismiss(); }, retired: { retired(); }) {
+        if (!local) {
+            ImportPicker(manual: manual, focus_form: { focus_name = focus_name + 1; },
+                         pick: { (v) => if (!loading && manual != v) { manual = v; attempted = false; } })
+        }
+        NodeFormBody {
+            if (local || manual) {
+                LocalFields(draft: draft, focus_name: focus_name, change: { (next) => draft = next; attempted = false; },
+                            submit: { attempted = true; submit(draft, true); })
+            } else {
+                node {
+                  layout(width: .fill)
+                  input(enabled: !loading)
+                  layer(opacity: loading ? .65f : 1.f)
+                  transition(enabled: motion, opacity: TweenSpec::ease_out(.16))
+                  SubscriptionFields(draft: subscription.value_or(fc::NodeDraft{preset}), prefer_link: !preset.empty(),
+                                     focus_name: focus_name, change: { (next) => subscription = next; attempted = false; },
+                                     submit: { attempted = true; submit(subscription.value_or(fc::NodeDraft{preset}), false); })
+                }
+            }
+        }
+        NodeFormHint(loading: loading, local: local || manual, problem: attempted ? problem : "",
+                     subscription: subscription.value_or(fc::NodeDraft{preset}))
+        Column(width: .fill) {
+            Hairline()
+            Spacer(height: 14)
+            Row(width: .fill, height: 36, gap: 10, main: .end) {
+                Action(width: 76, height: 35, normal: tone(dark, 0x273348, 0xEDF2F9), run: { dismiss(); }) {
+                    Label(value: fc::tr(lang, "home.cancel"), size: 13.5, weight: 500)
+                }
+                Action(width: 100, height: 35, normal: fc::rgb(0x3578EF),
+                       hover: fc::rgb(0x478AFF), press: fc::rgb(0x2867CB), run: {
+                           if (loading) return;
+                           attempted = true;
+                           if (local || manual) submit(draft, true);
+                           else submit(subscription.value_or(fc::NodeDraft{preset}), false);
+                       }) {
+                    Label(value: loading ? fc::tr(lang, "feed.importing") : manual ? fc::tr(lang, "home.node.importOne") : operation_title(lang, local ? NodeOperation::add : NodeOperation::subscribe),
+                          size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+{
+  "conflictReport.ports": "These ports are not reserved. Check availability again before using them.",
+  "conflictReport.findings": "Findings · {}",
+  "conflictReport.blocked": "Blocker",
+  "conflictReport.warning": "Warning",
+  "conflictReport.notice": "Notice",
+  "conflictReport.more": "Show more ({} left)"
+}

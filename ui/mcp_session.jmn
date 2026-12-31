@@ -1,0 +1,53 @@
+import "std"
+import "mcp_review.jmn"
+import cpp "desktop_mcp.h"
+import cpp "profile_sync.h"
+import cpp "group_view.h"
+
+// The desktop is the only owner of prompts. Pipe callbacks cannot open a
+// dialog or mutate a Home. Pending requests are opened from settings.
+@View McpSession {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context profile_sync: fc::ProfileSync = fc::ProfileSync{}
+    let home: fc::Home
+    let sheet: fc::GroupSheet
+    let blocked: Bool
+    @Event edit: (fc::Home) -> Void
+    @State cycle: Int = 0
+    @State active: Bool = false
+    @State ready: Bool = false
+    @State review: fc::McpReview = fc::McpReview{}
+    node {
+        hit_test(policy: .passthrough)
+        timer(enabled: fc::mcp_supported, restart: cycle, delay_ms: active ? 350 : 950, on_timeout: {
+            const bool busy = blocked || profile_sync.home_pending() ||
+                fc::home_proxy().protected_session() || fc::home_proxy().activity().pending;
+            auto next = fc::mcp_poll(home, sheet, busy);
+            if (active != next.active) active = next.active;
+            if (!next.notice.empty()) feedback.warning(next.notice);
+            if (review.ticket != next.review.ticket) ready = false;
+            if (review != next.review) review = std::move(next.review);
+            cycle = (cycle + 1) % 100000;
+        })
+        if (!review.ticket.empty()) {
+            for (ticket in std::array{review.ticket}) key(ticket) {
+                McpReviewDialog(review: review, ready: ready, shown: {
+                    const bool busy = blocked || profile_sync.home_pending() ||
+                        fc::home_proxy().protected_session() || fc::home_proxy().activity().pending;
+                    ready = fc::mcp_shown(ticket, home, sheet, busy);
+                    if (!ready) feedback.warning("mcpSession.stale");
+                }, decide: { (approve) =>
+                    const bool busy = blocked || profile_sync.home_pending() ||
+                        fc::home_proxy().protected_session() || fc::home_proxy().activity().pending;
+                    auto next = home;
+                    const auto result = fc::mcp_decide(ticket, approve, next, sheet, busy);
+                    ready = false;
+                    review = fc::McpReview{};
+                    if (result.changed) edit(next);
+                    if (!result.ok) feedback.error(result.key);
+                    else if (!result.changed) feedback.success(result.key);
+                })
+            }
+        }
+    }
+}

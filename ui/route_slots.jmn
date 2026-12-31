@@ -1,0 +1,179 @@
+import "std"
+import "base.jmn"
+import "filter_search.jmn"
+import cpp "group_view.h"
+import cpp "<array>"
+
+// Keep the same four positions as the home card. The highlight slides
+// behind the buttons, leaving the whole grid keyboard accessible.
+@View RouteSlotGrid {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let grid: List<fc::GroupItem>
+    let slot: Int
+    @Event select: (Int) -> Void
+    @Event remove: (Int) -> Void
+    node {
+        layout(width: .fill, height: 104)
+        stack(h: .start, v: .start)
+        node {
+            layout(width: 296, height: 48)
+            transform(translate_x: (slot % 2) * 304, translate_y: (slot / 2) * 56)
+            paint(color: tone(dark, 0x20385C, 0xE8F2FF), radius: 10)
+            border(color: blue(dark), width: 1.5, radius: 10)
+            transition(enabled: motion, translate_x: SpringSpec::snappy(), translate_y: SpringSpec::snappy())
+        }
+        for (i in std::array{0, 1, 2, 3}) key(i) {
+            node {
+                layout(width: 296, height: 48, pad: 4)
+                transform(translate_x: (i % 2) * 304, translate_y: (i / 2) * 56)
+                linear(axis: .horizontal, cross: .center, gap: 4)
+                border(color: slot == i ? clear() : line_color(dark), width: 1, radius: 10)
+                transition(enabled: motion, border_color: TweenSpec::ease_out(.15))
+                Action(grow: 1, height: 40, pad_x: 8, start: true, run: { select(i); }) {
+                    node {
+                        layout(width: 24, height: 24)
+                        stack(h: .center, v: .center)
+                        paint(color: slot == i ? fc::rgb(0x3578EF) : tone(dark, 0x283B59, 0xE1EDFF), radius: 7)
+                        transition(enabled: motion, background_color: TweenSpec::ease_out(.16))
+                        Label(value: std::to_string(i + 1), color: slot == i ? fc::rgb(0xFFFFFF) : blue(dark), weight: 600, size: 13)
+                    }
+                    Column(grow: 1) {
+                        Label(value: grid[i].pin ? fc::group_label(lang, grid[i].group) : fc::tr(lang, "home.route.arrangeEmpty"),
+                              size: 13, weight: 500, color: grid[i].pin ? ink(dark) : sub(dark))
+                    }
+                }
+                if (grid[i].pin) {
+                    Tooltip(text: fc::tr(lang, "home.route.unpin")) {
+                        Action(width: 30, height: 30, run: { remove(i); }) {
+                            Icon(glyph: fc::Glyph::close, size: 14)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Large subscriptions only need rows within and just outside the viewport.
+func pin_rows(count: Int, y: Float, viewport: Float) -> List<Int> {
+    std::vector<int> rows;
+    const int first = std::max(0, int(y / 50.f) - 2);
+    const int last = std::min(count, int((y + viewport) / 50.f) + 4);
+    for (int i = first; i < last; ++i) rows.push_back(i);
+    return rows;
+}
+
+@View RouteSlotChoices {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let items: List<fc::GroupItem>
+    let slot: Int
+    let searching: Bool
+    @State bar: ScrollMetrics
+    @Event choose: (Int) -> Void
+    if (items.empty()) {
+        Column(width: .fill, grow: 1, main: .center, cross: .center, gap: 10) {
+            Icon(glyph: searching ? fc::Glyph::search : fc::Glyph::plane, size: 28)
+            Label(value: searching ? fc::tr(lang, "home.route.arrangeNone") : fc::tr(lang, "home.route.noNodes"),
+                  color: sub(dark), size: 13)
+        }
+    } else {
+        ScrollView(height: 0, grow: 1, chain: false, elastic: motion, offset_y: bar.y, on_metrics: { (m) => bar = m; }) {
+            bars {
+                ScrollBar(metrics: bar, thickness: 4, track_color: clear(),
+                          thumb_color: tone(dark, 0x465671, 0xC1D0E7), on_seek: { (y) => bar.y = y; })
+            }
+            node {
+                layout(width: .fill, height: int(items.size()) * 50, pad_right: 10)
+                stack(h: .stretch, v: .start)
+                for (i in pin_rows(int(items.size()), bar.y, bar.viewport_height)) key(items[i].group.id) {
+                    node {
+                        layout(width: .fill, height: 48)
+                        transform(translate_y: i * 50)
+                        stack(h: .stretch, v: .stretch)
+                        Action(width: .fill, height: 48, pad_x: 11, gap: 10, start: true,
+                               normal: items[i].pin == slot + 1 ? tone(dark, 0x203957, 0xEAF3FF) : clear(),
+                               run: { choose(items[i].index); }) {
+                            if (items[i].custom) {
+                                Icon(glyph: fc::Glyph::connections, color: green(dark), size: 20)
+                            } else {
+                                node {
+                                    layout(width: 20, height: 15)
+                                    image(source: fc::flag(items[i].exit().code), fit: .fill, radius: 3)
+                                    border(width: 1, color: line_color(dark), radius: 3)
+                                }
+                            }
+                            Column(grow: 1, gap: 2) {
+                                Label(value: fc::group_label(lang, items[i].group), weight: 600, size: 13.5)
+                                Label(value: items[i].detail(lang), color: sub(dark), size: 11.5)
+                            }
+                            if (items[i].pin == slot + 1) { Icon(glyph: fc::Glyph::check, size: 15, color: blue(dark)) }
+                            if (items[i].pin) {
+                                Label(value: fc::tf(lang, "home.route.pinned", items[i].pin), color: blue(dark), size: 12)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View RouteSlots {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let sheet: fc::GroupSheet
+    let grid: List<fc::GroupItem>
+    @Event edit: (fc::Home) -> Void
+    @Event change: (fc::GroupSheet) -> Void
+    @State query: String = ""
+    Column(width: .fill, height: .fill, gap: 12) {
+        Row(width: .fill, height: 32) {
+            SectionTitle(title: fc::tr(lang, "home.route.arrangeTitle"), glyph: fc::Glyph::sliders)
+            Spacer()
+            Action(width: 30, height: 30, run: { change(fc::GroupSheet{}); }) {
+                Icon(glyph: fc::Glyph::close, size: 16)
+            }
+        }
+        RouteSlotGrid(grid: grid, slot: sheet.slot,
+                      select: { (i) => auto next = sheet; next.slot = i; change(next); },
+                      remove: { (i) => auto next = sheet; next.slot = i; next.place(-1); change(next); })
+        Row(width: .fill, height: 32, gap: 8) {
+            Column(grow: 1) {
+                Label(value: fc::tr(lang, "home.route.arrangeHint"), size: 12, color: sub(dark))
+            }
+            FilterSearch(placeholder: fc::tr(lang, "home.route.arrangeSearch"), value: query, wide: 205,
+                         edit: { (v) => query = v; })
+        }
+        for (filter in std::array{query}) key(filter) {
+            RouteSlotChoices(items: fc::slot_choices(sheet.base, sheet.pins, lang, filter), slot: sheet.slot,
+                             searching: !filter.empty(), choose: { (index) => auto next = sheet; next.place(index); change(next); })
+        }
+        Hairline()
+        Row(width: .fill, height: 34, gap: 10) {
+            Column(grow: 1) {
+                Label(value: sheet.warning, color: tone(dark, 0xFF9C7E, 0xBB4127), size: 12)
+            }
+            Action(width: 80, height: 34, normal: tone(dark, 0x273348, 0xEDF2F9), run: { change(fc::GroupSheet{}); }) {
+                Label(value: fc::tr(lang, "home.cancel"), size: 13)
+            }
+            Action(width: 92, height: 34, normal: fc::rgb(0x3578EF), hover: fc::rgb(0x478AFF), press: fc::rgb(0x2867CB),
+                   run: {
+                       const auto saved = fc::set_favorite_slots(sheet.base, sheet.pins);
+                       edit(saved);
+                       if (saved.saved && saved.catalog_revision == sheet.base.catalog_revision && saved.favorite_slots() == sheet.pins) {
+                           change(fc::GroupSheet{});
+                       } else {
+                           auto next = sheet;
+                           next.warning = saved.saved ? fc::tr(lang, "home.route.arrangeStale") : fc::tr(lang, "home.route.io");
+                           change(next);
+                       }
+                   }) {
+                Label(value: fc::tr(lang, "home.save"), color: fc::rgb(0xFFFFFF), weight: 600, size: 13)
+            }
+        }
+    }
+}

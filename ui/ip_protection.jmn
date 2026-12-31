@@ -1,0 +1,45 @@
+import "std"
+import cpp "network_settings.h"
+import "base.jmn"
+import "ip_tiles.jmn"
+
+func ip_guard_key(status: fc::GuardStatus) -> String {
+    if (status == fc::GuardStatus::unsupported) return "ip.guard.unsupported";
+    if (status == fc::GuardStatus::pending) return "ip.guard.pending";
+    if (status == fc::GuardStatus::disabled) return "ip.guard.off";
+    if (status == fc::GuardStatus::blocked) return "ip.guard.blocked";
+    if (status == fc::GuardStatus::smart) return "ip.guard.smart";
+    if (status == fc::GuardStatus::strict_mode) return "ip.guard.strict";
+    return "ip.guard.unknown";
+}
+
+func ip_guard_tone(status: fc::GuardStatus) -> IpTone {
+    if (status == fc::GuardStatus::smart || status == fc::GuardStatus::strict_mode) return IpTone::good;
+    if (status == fc::GuardStatus::blocked) return IpTone::risk;
+    if (status == fc::GuardStatus::unknown) return IpTone::warning;
+    return IpTone::neutral;
+}
+
+@View IpProtection {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let protection: fc::GuardStatus
+    let compact: Bool
+    Row(width: .fill, height: .fill, gap: compact ? 10 : 16) {
+        node {
+            layout(width: 36, height: 36)
+            stack(h: .center, v: .center)
+            paint(color: tone(dark, 0x293F64, 0xE3EFFF), radius: 11)
+            Icon(glyph: fc::Glyph::shield, size: 22, color: blue(dark))
+        }
+        Column(width: 0, grow: 1, cross: .start, gap: 2) {
+            Row(gap: 4) {
+                Label(value: fc::tr(lang, "ip.guard.title"), size: 13.5, weight: 600)
+                HelpTip(topic: "guardStatus")
+                IpTag(title: fc::tr(lang, ip_guard_key(protection)), state: ip_guard_tone(protection))
+            }
+            Label(value: fc::tr(lang, protection == fc::GuardStatus::unsupported ? "ip.guard.unavailable" :
+                                      "ip.guard.note"), size: 11.5, color: sub(dark))
+        }
+    }
+}

@@ -1,0 +1,140 @@
+import "std"
+import "base.jmn"
+import "network_visuals.jmn"
+import cpp "artwork.h"
+import cpp "mac_session.h"
+import cpp "proxy_sky.h"
+import cpp "i18n.h"
+
+@View MacCore {
+    @Context dark: Bool = true
+    @Context lang: fc::Language = fc::Language::zh
+    @Context motion: Bool = true
+    let state: fc::mac::Snapshot
+    Pane(height: .fill) {
+        SectionTitle(title: fc::tr(lang, "mac.core"), glyph: fc::Glyph::chip)
+        Spacer()
+        node {
+            layout(width: .fill, height: 74)
+            stack(h: .stretch, v: .stretch)
+            paint(color: tone(dark, 0x202A3C, 0xF2F6FC), radius: 12)
+            if (motion) { ProxySkyLayer(target: fc::sky_mode(state.online, false)) }
+            Action(width: .fill, height: 74, radius: 12, start: true, pad_x: 15, gap: 10, run: {
+                if (!state.busy) fc::mac::request(state.online ? fc::mac::Command::stop : fc::mac::Command::start);
+            }) {
+                StatusLight(active: state.online)
+                Label(value: fc::tr(lang, state.busy ? "mac.working" : state.online ? "host.running" : "host.stopped"), size: 15, weight: 600)
+                Spacer()
+                SwitchTrack(checked: state.online)
+            }
+        }
+        Spacer()
+        InfoLine(name: "HTTP / SOCKS5", value: state.online ? "127.0.0.1:17891" : "—")
+        InfoLine(name: fc::tr(lang, "mac.controller"), value: state.online ? "127.0.0.1:17892" : "—")
+    }
+}
+
+@View MacStats {
+    @Context dark: Bool = true
+    @Context lang: fc::Language = fc::Language::zh
+    @Context motion: Bool = true
+    let state: fc::mac::Snapshot
+    Pane(height: .fill) {
+        SectionTitle(title: fc::tr(lang, "mac.stats"), glyph: fc::Glyph::pulse)
+        Spacer()
+        InfoLine(name: fc::tr(lang, "mac.up"), value: state.online ? state.sent : "—")
+        InfoLine(name: fc::tr(lang, "mac.down"), value: state.online ? state.received : "—")
+        InfoLine(name: fc::tr(lang, "mac.connections"), value: state.online ? state.connections : "—")
+        Spacer()
+        Hairline()
+        Spacer(height: 10)
+        Row(gap: 8) {
+            Action(grow: 1, height: 35, normal: tone(dark,0x273953,0xECF3FF), run: {
+                if (state.online && !state.busy) fc::mac::request(fc::mac::Command::reload);
+            }) {
+                Icon(glyph: fc::Glyph::reload, size: 15)
+                Label(value: fc::tr(lang, "mac.reload"), size: 13)
+            }
+            Action(grow: 1, height: 35, normal: fc::rgb(0x306FDE, state.online && !state.busy ? 1.f : .45f),
+                   hover: fc::rgb(0x437FE6), press: fc::rgb(0x205BC2), run: {
+                if (state.online && !state.busy) fc::mac::request(fc::mac::Command::test);
+            }) {
+                if (motion && state.busy) { BusyIndicator(size: 14, color: fc::rgb(0xFFFFFF)) }
+                else { Icon(glyph: fc::Glyph::flask, size: 15, color: fc::rgb(0xFFFFFF)) }
+                Label(value: fc::tr(lang, "mac.test"), size: 13, color: fc::rgb(0xFFFFFF))
+            }
+        }
+    }
+}
+
+@View MacPanel {
+    @Context dark: Bool = true
+    @Context lang: fc::Language = fc::Language::zh
+    @Context motion: Bool = true
+    @State state: fc::mac::Snapshot = fc::mac::Snapshot{}
+    @State tick: Int = 0
+    @Event language: () -> Void
+    @Event flip_theme: () -> Void
+    @Event animate: () -> Void
+    node {
+        layout(width: .fill, height: .fill, pad: 22)
+        linear(axis: .vertical, cross: .stretch, gap: 16)
+        timer(delay_ms: tick == 0 ? 0 : 180, restart: tick, on_timeout: {
+            auto fresh = fc::mac::snapshot();
+            if (fresh != state) state = std::move(fresh);
+            tick = (tick + 1) % 1000000;
+        })
+        Row(height: 32, gap: 10) {
+            Icon(glyph: fc::Glyph::logo, size: 26, color: blue(dark))
+            Label(value: "daffy-loong", size: 20, weight: 700)
+            Label(value: "macOS", size: 13, color: sub(dark))
+            Spacer()
+            Action(pad_x: 10, run: { language(); }) {
+                Label(value: lang == fc::Language::zh ? "English" : "简体中文", color: blue(dark), size: 13)
+            }
+            Action(pad_x: 8, run: { animate(); }) {
+                Label(value: fc::tr(lang, "mac.motion"), size: 13)
+                SwitchTrack(checked: motion)
+            }
+            Action(width: 34, run: { flip_theme(); }) { Icon(glyph: fc::Glyph::palette) }
+        }
+        node {
+            layout(width: .fill, grow: 1, min_height: 114)
+            clip(enabled: true, radius: 14)
+            stack(h: .start, v: .center)
+            paint(color: fc::rgb(0x152B48), radius: 14)
+            DestinationArt(target: fc::destination_key(-1, std::time(nullptr)), tall: window.height() * .32f)
+            node {
+                layout(width: .fill, height: .fill)
+                paint(color: fc::rgb(0x08152D, .28f), radius: 14)
+            }
+            Column(pad_x: 24, cross: .start, gap: 7) {
+                Label(value: fc::tr(lang, "mac.scope"), color: fc::rgb(0xD9EBFF), size: 13, weight: 500)
+                Label(value: "mihomo " + state.version, color: fc::rgb(0xFFFFFF), size: 28, weight: 700)
+                Label(value: fc::tr(lang, "mac.local"), color: fc::rgb(0xE0ECFF), size: 13)
+            }
+        }
+        Row(width: .fill, height: 224, gap: 16) {
+            MacCore(state: state)
+            MacStats(state: state)
+        }
+        Row(height: 22, gap: 8) {
+            Icon(glyph: fc::Glyph::info, size: 15)
+            Label(value: fc::tr(lang, state.message.empty() ? "mac.hint" : state.message), size: 13,
+                  color: state.message == "mac.passed" ? green(dark) : sub(dark))
+        }
+    }
+}
+
+@Application(theme: theme_for(dark)) DaffyLoongMac {
+    @State dark: Bool = true
+    @State motion: Bool = true
+    @State lang: fc::Language = fc::Language::zh
+    Window(title: "daffy-loong", initial_width: 820, initial_height: 576, resizable: true,
+           min_width: 740, min_height: 520, background: canvas_bg(dark)) {
+        provide(dark: dark, lang: lang, motion: motion) {
+            MacPanel(language: { lang = lang == fc::Language::zh ? fc::Language::en : fc::Language::zh; },
+                     flip_theme: { dark = !dark; }, animate: { motion = !motion; })
+        }
+    }
+}

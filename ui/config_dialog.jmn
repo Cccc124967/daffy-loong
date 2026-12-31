@@ -1,0 +1,85 @@
+import "std"
+import "base.jmn"
+import "modal_glass.jmn"
+import cpp "config_demo.h"
+
+@View ConfigSelect {
+    let choices: fc::ConfigChoices
+    let selected: String
+    @Event pick: (String) -> Void
+    Select(items: choices.labels, value: choices.label_for(selected), max_visible: 6, on_change: { (v) =>
+        const auto id = choices.id_for(v);
+        if (!id.empty()) pick(id);
+    })
+}
+
+// The form stays mounted until both its scale and the backdrop have faded out.
+// Reopening mounts a fresh instance, including a new snapshot and entry timer.
+@View ConfigDialog {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let max_width: Float
+    let pad: Float = 22
+    let gap: Float = 14
+    let closing: Bool
+    @Event retired: () -> Void
+    @Content header
+    @Content default children
+    @Content footer
+    @State entered: Bool = false
+    @State dismissed: Bool = false
+
+    node {
+        popover(attach: .window, kind: .modal, on_dismiss: { dismissed = true; })
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        hit_test(policy: .opaque)
+        timer(enabled: !entered && !closing && !dismissed, delay_ms: 0, on_timeout: { entered = true; })
+        node {
+            timer(enabled: closing || dismissed, delay_ms: motion ? 185 : 0, on_timeout: { retired(); })
+        }
+        node {
+            layout(width: .fill, height: .fill)
+            stack(h: .stretch, v: .stretch)
+            input(on_click: { dismissed = true; })
+            DialogBackdrop(shown: entered && !closing && !dismissed)
+        }
+        node {
+            layout(width: .fill, max_width: max_width, margin: 22, pad: pad, max_height: window.height() - 44)
+            linear(axis: .vertical, gap: gap, cross: .stretch)
+            paint(color: panel_bg(dark), radius: 15)
+            shadow(color: fc::rgb(0x061834, dark ? .36f : .16f), radius: 15, blur: 22, offset_y: 8)
+            clip(enabled: true, radius: 15)
+            hit_test(policy: .opaque)
+            input(enabled: !closing && !dismissed)
+            layer(opacity: !motion || (entered && !closing && !dismissed) ? 1.f : 0.f)
+            transform(scale_x: !motion || (entered && !closing && !dismissed) ? 1.f : .80f,
+                      scale_y: !motion || (entered && !closing && !dismissed) ? 1.f : .80f,
+                      pivot_x: .5, pivot_y: .5)
+            transition(enabled: motion, opacity: TweenSpec::ease_out(.17),
+                       scale_x: closing || dismissed ? SpringSpec::snappy() : SpringSpec{340.f, 24.f},
+                       scale_y: closing || dismissed ? SpringSpec::snappy() : SpringSpec{340.f, 24.f})
+            node {
+                layout(width: .fill)
+                linear(axis: .vertical, cross: .stretch)
+                header()
+            }
+            node {
+                layout(width: .fill, grow: 1, margin: -3)
+                linear(axis: .vertical, cross: .stretch)
+                ScrollView(height: .auto, grow: 1, chain: false, pad: 3) {
+                    node {
+                        layout(width: .fill)
+                        linear(axis: .vertical, gap: gap, cross: .stretch)
+                        children()
+                    }
+                }
+            }
+            node {
+                layout(width: .fill)
+                linear(axis: .vertical, cross: .stretch)
+                footer()
+            }
+        }
+    }
+}

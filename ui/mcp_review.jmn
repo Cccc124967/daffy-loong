@@ -1,0 +1,136 @@
+import "std"
+import "base.jmn"
+import "config_dialog.jmn"
+import cpp "mcp_review.h"
+
+@View McpReviewHop {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let hop: fc::McpHopPreview
+    let number: Int
+
+    Column(width: .fill, gap: 5, cross: .stretch) {
+        Label(value: hop.heading(lang, number), size: 13, weight: 600,
+              color: hop.exit ? green(dark) : blue(dark))
+        if (hop.pool) {
+            node {
+                layout(width: .fill)
+                text(content: hop.strategy(lang), wrap: .word, size: 12.5 * font_scale, color: sub(dark))
+            }
+        }
+        node {
+            layout(width: .fill)
+            text(content: hop.candidates(lang), wrap: .word, size: 13 * font_scale, color: ink(dark))
+        }
+    }
+}
+
+@View McpReviewPath {
+    @Context dark: Bool = true
+    let title: String
+    let route: fc::McpRoutePreview
+    let proposed: Bool
+
+    node {
+        layout(width: 0, grow: 1, pad: 13)
+        linear(axis: .vertical, gap: 10, cross: .stretch)
+        paint(color: proposed ? tone(dark, 0x1C304B, 0xEDF4FF) : tone(dark, 0x1E293B, 0xF4F7FD), radius: 10)
+        Label(value: title, size: 14, weight: 600)
+        for (i in option_indices(int(route.hops.size()))) key(i) {
+            Hairline()
+            McpReviewHop(hop: route.hops[i], number: i + 1)
+        }
+    }
+}
+
+@View McpReviewBody {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let review: fc::McpReview
+
+    Column(width: .fill, gap: 10, cross: .stretch) {
+        node {
+            layout(width: .fill)
+            text(content: review.action(lang), wrap: .word, size: 15 * font_scale, weight: 600, color: ink(dark))
+        }
+        if (!review.wire) {
+            node {
+                layout(width: .fill, pad: 13)
+                paint(color: tone(dark, 0x1E293B, 0xF4F7FD), radius: 10)
+                text(content: review.versions(lang), wrap: .word, size: 14 * font_scale, color: ink(dark))
+            }
+        }
+        node {
+            layout(width: .fill)
+            text(content: review.impact(lang), wrap: .word, size: 13 * font_scale,
+                 color: tone(dark, 0xFFBC84, 0x99440D))
+        }
+        if (review.wire) {
+            if (!review.before.hops.empty()) {
+                Label(value: fc::tr(lang, review.keep_exit ? "mcpReview.keepExit" : "mcpReview.changeExit"),
+                      size: 13, weight: 600, color: blue(dark))
+            }
+            Row(width: .fill, gap: 12, cross: .start) {
+                if (!review.before.hops.empty()) {
+                    McpReviewPath(title: fc::tr(lang, "mcpReview.before"), route: review.before, proposed: false)
+                }
+                McpReviewPath(title: fc::tr(lang, review.before.hops.empty() ? "mcpReview.path" : "mcpReview.after"),
+                              route: review.after, proposed: true)
+            }
+        }
+    }
+}
+
+@View McpReviewDialog {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let review: fc::McpReview
+    let ready: Bool
+    @Event shown: () -> Void
+    @Event decide: (Bool) -> Void
+    @State displayed: Bool = false
+    @State closing: Bool = false
+    @State approved: Bool = false
+
+    // ConfigDialog also retires on Escape and backdrop dismissal. Only a
+    // local click on the enabled approval button sets approved.
+    ConfigDialog(max_width: review.wire ? 750 : 540, gap: 12, closing: closing, retired: { decide(approved); }) {
+        header {
+            node {
+                timer(enabled: !displayed && !closing, delay_ms: motion ? 220 : 16, on_timeout: {
+                    if (displayed || closing) return;
+                    displayed = true;
+                    shown();
+                })
+            }
+            SectionTitle(title: fc::tr(lang, review.wire ? "mcpReview.wire" : "mcpReview.update"),
+                         glyph: review.wire ? fc::Glyph::connections : fc::Glyph::file)
+        }
+        McpReviewBody(review: review)
+        footer {
+            Row(width: .fill, height: 35, gap: 10) {
+                Label(value: review.seconds > 0 ? fc::tf(lang, "mcpReview.remaining", review.seconds) :
+                                                 fc::tr(lang, "mcpReview.expired"),
+                      size: 13, weight: 500, color: review.seconds > 10 ? sub(dark) : tone(dark, 0xFF997E, 0xBB4625))
+                Spacer()
+                Action(height: 35, pad_x: 16, normal: tone(dark, 0x273348, 0xEDF2F9), run: { closing = true; }) {
+                    Label(value: fc::tr(lang, "mcpReview.decline"), size: 13.5)
+                }
+                node {
+                    input(enabled: displayed && ready && review.seconds > 0 && !closing)
+                    layer(opacity: displayed && ready && review.seconds > 0 ? 1.f : .45f)
+                    Action(height: 35, pad_x: 16, normal: fc::rgb(0x3578EF), hover: fc::rgb(0x478AFF), run: {
+                        if (!displayed || !ready || review.seconds <= 0 || closing) return;
+                        approved = true;
+                        closing = true;
+                    }) {
+                        Label(value: fc::tr(lang, "mcpReview.approve"), size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+                    }
+                }
+            }
+        }
+    }
+}

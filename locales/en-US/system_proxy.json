@@ -1,0 +1,10 @@
+{
+  "sysproxy.read": "Could not read system proxy settings",
+  "sysproxy.conflict": "Turn off the existing proxy or setup script first",
+  "sysproxy.listener": "Managed mihomo listener unavailable or changed. Enable the system proxy again.",
+  "sysproxy.journal": "Proxy recovery record unavailable. Check the data folder and other running instances.",
+  "sysproxy.guard": "Recovery worker unavailable. System proxy control canceled.",
+  "sysproxy.changed": "System proxy changed outside this app. External settings kept.",
+  "sysproxy.apply": "Could not apply the system proxy settings",
+  "sysproxy.restore": "Could not restore the proxy. Recovery record kept for retry."
+}

@@ -1,0 +1,111 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import cpp "group_view.h"
+import cpp "route_view.h"
+import cpp "title_feedback.h"
+
+func route_layout_name(lang: fc::Language, mode: Int) -> String {
+    return fc::tr(lang, mode == 0 ? "home.route.largeCards" : mode == 1 ? "home.route.smallCards" : "home.route.list");
+}
+
+// The same three silhouettes are used for the compact and labelled picker.
+@View RouteLayoutMark {
+    let mode: Int
+    let tint: Color
+    Column(width: 14, height: 14, gap: 2, main: .center) {
+        for (y in option_indices(mode == 0 ? 2 : 3)) key(y) {
+            Row(width: 14, gap: 2) {
+                for (x in option_indices(mode == 0 ? 2 : mode == 1 ? 3 : 1)) key(x) {
+                    node {
+                        layout(height: mode == 0 ? 6 : mode == 1 ? 3.3f : 2.5f, grow: 1)
+                        paint(color: tint, radius: mode == 0 ? 1.5 : .8)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View RouteViewPicker {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    let chosen: Int
+    let cell: Float
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: cell * 3 + 6, height: 28, pad: 3)
+        stack(h: .start, v: .center)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x111725, 0xEDF2F9)), radius: 8)
+        node {
+            layout(width: cell, height: 22)
+            paint(color: tone(dark, 0x283F67, 0xFFFFFF), radius: 6)
+            shadow(color: fc::rgb(0x0A1C44, .09f), blur: 4, radius: 6, offset_y: 1)
+            transform(translate_x: chosen * cell)
+            transition(enabled: motion, translate_x: SpringSpec::smooth())
+            hit_test(policy: .none)
+        }
+        Row(height: 22) {
+            for (mode in std::array{0, 1, 2}) key(mode) {
+                Tooltip(text: cell < 60 ? route_layout_name(lang, mode) : "") {
+                    Action(width: cell, height: 22, radius: 6, gap: 6,
+                           hover: chosen == mode ? clear() : tone(dark, 0x202D43, 0xDEE8F6), run: {
+                               if (mode == chosen) return;
+                               choose(mode);
+                               if (!fc::save_route_view(mode)) feedback.io_error("route-view.ini");
+                           }) {
+                        RouteLayoutMark(mode: mode, tint: mode == chosen ? blue(dark) : sub(dark))
+                        if (cell >= 60) {
+                            Label(value: route_layout_name(lang, mode), size: 12, weight: mode == chosen ? 600 : 400,
+                                  color: mode == chosen ? blue(dark) : sub(dark))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View GroupLine {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let item: fc::GroupItem
+    let full: Bool
+    @Event pick: () -> Void
+    @Event modify: () -> Void
+    @Event pin: () -> Void
+    Row(width: .fill, height: 52, gap: 8) {
+        Action(grow: 1, height: 52, pad_x: 11, gap: 11, start: true,
+               normal: item.active ? tone(dark, 0x203957, 0xEAF3FF) : clear(), run: { pick(); }) {
+            node {
+                layout(width: 34, height: 32)
+                stack(h: .center, v: .center)
+                paint(color: item.custom ? tone(dark, 0x233F43, 0xDBF6F0) : tone(dark, 0x283B59, 0xE1EDFF), radius: 8)
+                if (item.custom) { Icon(glyph: fc::Glyph::connections, color: green(dark), size: 18) }
+                else { Label(value: item.exit().code, color: blue(dark), size: 12, weight: 600) }
+            }
+            Column(width: 0, grow: 1, gap: 3) {
+                Label(value: fc::group_label(lang, item.group), weight: 600, size: 14, color: item.active ? blue(dark) : ink(dark))
+                Label(value: item.detail(lang) + (item.group.note.empty() ? "" : "  ·  " + item.group.note),
+                      size: 11.5, color: sub(dark))
+            }
+            if (item.active) { Icon(glyph: fc::Glyph::check, color: blue(dark), size: 16) }
+            Label(value: item.delay_label(lang), color: latency_color(dark, item.delay()), size: 12.5)
+        }
+        if (item.custom) {
+            Action(width: 48, height: 30, run: { modify(); }) {
+                Label(value: fc::tr(lang, "home.edit"), color: blue(dark), size: 13)
+            }
+        } else { Spacer(width: 48) }
+        Tooltip(text: item.pin ? fc::tr(lang, "home.route.unpin") : full ? fc::tr(lang, "home.route.unpinFirst") : fc::tr(lang, "home.route.pinHint")) {
+            Action(width: 66, height: 30, normal: item.pin ? tone(dark, 0x253C5F, 0xE9F1FF) : clear(),
+                   run: { if (item.pin || !full) pin(); }) {
+                Label(value: item.pin ? fc::tf(lang, "home.route.pinned", item.pin) : fc::tr(lang, "home.route.pin"),
+                      color: item.pin || !full ? blue(dark) : sub(dark), size: 12)
+            }
+        }
+    }
+}

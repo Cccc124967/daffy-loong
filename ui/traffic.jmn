@@ -1,0 +1,399 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "overview.jmn"
+import "ip_card.jmn"
+import "routes.jmn"
+import cpp "ip_session.h"
+import cpp "tray.h"
+import "stats_info.jmn"
+import "diagnostics.jmn"
+import cpp "traffic.h"
+import cpp "diagnostics.h"
+
+func traffic_plot_width(sizes: fc::TrafficMetrics) -> Float {
+    return sizes.board_width() - sizes.session - sizes.pad * 4 - 1;
+}
+
+func traffic_tab_width(sizes: fc::TrafficMetrics) -> Float {
+    return std::clamp(traffic_plot_width(sizes) - 63.f, 265.f, 322.f);
+}
+
+@View TimeRangePicker {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    @Context motion: Bool = true
+    let minutes: Int
+    let compact: Bool
+    @Event choose: (Int) -> Void
+    @State opened: Bool = false
+    node {
+        stack(h: .end, v: .center)
+        Action(width: compact ? 56 : 116, height: 28, pad_x: compact ? 5 : 11, gap: compact ? 2 : 7, start: true,
+               normal: opened ? tone(dark, 0x283F67, 0xE1ECFF) : glass_fill(dark, daffy_background, tone(dark, 0x202D44, 0xEDF3FD)),
+               hover: tone(dark, 0x283F67, 0xE1ECFF), run: { opened = true; }) {
+            Label(value: compact ? (minutes == 60 ? "1h" : std::to_string(minutes) + "m") : fc::range_title(lang, minutes),
+                  color: blue(dark), size: compact ? 12 : 13, weight: 600)
+            Spacer()
+            node {
+                layout(width: 14, height: 14)
+                transform(rotation_deg: opened ? -90.f : 90.f, pivot_x: 0.5, pivot_y: 0.5)
+                transition(enabled: motion, rotation_deg: TweenSpec::ease_out(0.20))
+                Icon(glyph: fc::Glyph::right, size: 14, color: blue(dark))
+            }
+        }
+        if (opened) {
+            node {
+                popover(attach: .parent, placement: .bottom_left, flip: true, kind: .transient,
+                        enter_ms: motion ? 165 : 0, exit_ms: motion ? 115 : 0, on_dismiss: { opened = false; })
+                layout(width: 116, pad: 5)
+                transform(translate_y: 4)
+                linear(axis: .vertical, gap: 2, cross: .stretch)
+                focus_group(axis: .vertical, wrap: true, follow_pointer: true)
+                paint(color: panel_bg(dark), radius: 10)
+                border(width: 1, radius: 10, color: line_color(dark))
+                shadow(color: fc::rgb(0x061834, dark ? 0.40f : 0.17f), blur: 14, offset_y: 4, radius: 10)
+                for (option in fc::traffic_minutes) key(option) {
+                    Action(width: .fill, height: 28, pad_x: 9, start: true,
+                           normal: option == minutes ? tone(dark, 0x233B61, 0xE6F0FF) : clear(),
+                           run: { opened = false; choose(option); }) {
+                        Label(value: fc::range_title(lang, option), size: 13, weight: option == minutes ? 600 : 400,
+                              color: option == minutes ? blue(dark) : ink(dark))
+                        Spacer()
+                        if (option == minutes) { Icon(glyph: fc::Glyph::check, size: 15, color: blue(dark)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View TimeMarks {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let minutes: Int
+    let active: Bool
+    let narrow: Bool
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .center)
+        layer(opacity: active ? 1.f : 0.f)
+        transition(enabled: motion, opacity: active ? TweenSpec::ease_out(0.18, 0.16) : TweenSpec::ease_out(0.14))
+        Label(value: fc::time_label(lang, minutes, 0), size: 11.5, color: sub(dark))
+        Row(width: .fill) {
+            Spacer(grow: 1)
+            if (!narrow || minutes == 1) {
+                Column(grow: 2, cross: .center) { Label(value: fc::time_label(lang, minutes, 1), size: 11.5, color: sub(dark)) }
+            }
+            Column(grow: 2, cross: .center) { Label(value: fc::time_label(lang, minutes, 2), size: 11.5, color: sub(dark)) }
+            if (!narrow || minutes == 1) {
+                Column(grow: 2, cross: .center) { Label(value: fc::time_label(lang, minutes, 3), size: 11.5, color: sub(dark)) }
+            }
+            Spacer(grow: 1)
+        }
+    }
+}
+
+@View TrafficChart {
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    @Context motion: Bool = true
+    let tick: Int
+    let minutes: Int
+    @State zoom: fc::TrafficZoom = fc::TrafficZoom{}
+    @State plot_w: Float = 0
+    @State plot_h: Float = 0
+    @State plot: fc::TrafficPlot
+    Row(width: .fill, grow: 1, cross: .stretch) {
+        Column(width: 33, main: .space_between, cross: .end) {
+            Label(value: fc::speed_axis(tick, minutes, false), size: 11.5, color: sub(dark))
+            Label(value: fc::speed_axis(tick, minutes, true), size: 11.5, color: sub(dark))
+            Label(value: "0", size: 11.5, color: sub(dark))
+        }
+        Spacer(width: 9)
+        node {
+            layout(grow: 1, margin_y: 7.f * font_scale, on_resize: { (w,h) => plot_w = w; plot_h = h; })
+            image(source: plot.snapshot(tick, motion ? zoom : fc::TrafficZoom{minutes * 60.f},
+                                        int(std::round(plot_w)), int(std::round(plot_h)), dark),
+                  fit: .fill)
+            // Sample one continuous zoom. Changing the target mid-flight resumes
+            // from the current scale and never stretches the plotted image.
+            node {
+                layout(overlay: true, width: fc::zoom_width(minutes), height: 1,
+                       on_resize: { (w,h) => zoom = zoom.advance(w, minutes); })
+                hit_test(policy: .none)
+                transition(enabled: motion, width: TweenSpec::ease_in_out(0.48))
+            }
+        }
+    }
+}
+
+@View LiveRate {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let download: Bool
+    let compact: Bool
+    let value: String
+    let unit: String
+    Row(gap: 5) {
+        Icon(glyph: download ? fc::Glyph::down : fc::Glyph::up, size: 16, color: download ? blue(dark) : green(dark))
+        if (!compact) {
+            Label(value: download ? fc::tr(lang, "stat.download") : fc::tr(lang, "stat.upload"), size: 12, color: sub(dark))
+        }
+        Label(value: value, family: "Segoe UI", size: compact ? 15 : 17, weight: 600, color: download ? blue(dark) : green(dark))
+        Label(value: unit, family: "Segoe UI", size: 11.5, color: sub(dark))
+    }
+}
+
+@View SessionSummary {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let tick: Int
+    let wide: Float
+    Column(width: wide, height: .fill) {
+        Row(width: .fill, height: 30) {
+            SectionTitle(title: fc::tr(lang, "stat.session"), glyph: fc::Glyph::bars)
+            Spacer()
+            Label(value: fc::traffic_total(tick), size: wide < 240 ? 15 : 18, family: "Segoe UI", weight: 600)
+        }
+        Spacer(height: 9)
+        ProgressBar(value: fc::download_share(tick), height: 6, track_color: fc::session_percent(tick, true) + fc::session_percent(tick, false) > 0 ? green(dark) : line_color(dark), fill_color: blue(dark))
+        Spacer(height: 6)
+        StatsRow(name: fc::tf(lang, "stat.received", fc::session_percent(tick, true)),
+                 value: fc::download_total(tick) + " " + fc::total_unit(tick, true), tint: blue(dark))
+        StatsRow(name: fc::tf(lang, "stat.sent", fc::session_percent(tick, false)),
+                 value: fc::upload_total(tick) + " " + fc::total_unit(tick, false), tint: green(dark))
+        StatsRow(name: fc::tr(lang, fc::using_core(tick) ? "shell.live" : "meter.tcp"), value: fc::connections(tick), tip: fc::traffic_tip(lang, tick))
+        StatsRow(name: fc::tr(lang, "shell.memory"), value: fc::memory_mb(tick) + " MB", tip: fc::memory_tip(lang, tick))
+    }
+}
+
+@View SpeedAndSession {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    @Context font_scale: Float = 1
+    let tick: Int
+    let sizes: fc::TrafficMetrics
+    @State minutes: Int = 1
+    node {
+        // Keep the vertical plotting area independent of the window height.
+        layout(width: .fill, height: fc::TrafficMetrics::top, pad_x: sizes.pad, pad_y: 14)
+        paint(color: page_panel_bg(dark, daffy_background), radius: 13)
+        border(color: page_panel_edge(dark, daffy_background), radius: 13, width: 1)
+        linear(axis: .horizontal, cross: .stretch, gap: sizes.pad)
+        Column(grow: 1, height: .fill) {
+            Row(width: .fill, height: 30) {
+                // Keep the shared tabs in the existing header so that the
+                // graph, both lower cards and the expanded IP keep their size.
+                Spacer()
+                TimeRangePicker(minutes: minutes, compact: traffic_plot_width(sizes) < 449.f, choose: { (value) => minutes = value; })
+            }
+            Row(width: .fill, height: 32, gap: sizes.narrow ? 10 : 18) {
+                if (traffic_plot_width(sizes) > 640.f * font_scale) {
+                    SectionTitle(title: fc::tr(lang, "stat.speed"), glyph: fc::Glyph::pulse)
+                }
+                LiveRate(download: true, compact: traffic_plot_width(sizes) < 445.f * font_scale,
+                         value: fc::download_speed(tick), unit: fc::speed_unit(tick, true))
+                LiveRate(download: false, compact: traffic_plot_width(sizes) < 445.f * font_scale,
+                         value: fc::upload_speed(tick), unit: fc::speed_unit(tick, false))
+                Spacer()
+                Tooltip(text: fc::traffic_tip(lang, tick)) {
+                    Label(value: fc::traffic_source(lang, tick), size: 12, weight: 500, color: blue(dark))
+                }
+            }
+            TrafficChart(tick: tick, minutes: minutes)
+            Row(width: .fill) {
+                Spacer(width: 42)
+                node {
+                    layout(grow: 1, height: 17.f * font_scale)
+                    stack(h: .end, v: .center)
+                    for (span in fc::traffic_minutes) key(span) {
+                        TimeMarks(minutes: span, active: span == minutes, narrow: sizes.narrow)
+                    }
+                    Label(value: fc::tr(lang, "stat.now"), size: 11.5, color: sub(dark))
+                }
+                Spacer(width: 6)
+            }
+        }
+        node { layout(width: 1, height: .fill) paint(color: line_color(dark)) }
+        SessionSummary(tick: tick, wide: sizes.session)
+    }
+}
+
+// The sweep belongs to the reading, not to a visit or an expansion. This
+// clock stays mounted even when SlidePage retires its offscreen content.
+@View IpSweep {
+    @Context motion: Bool = true
+    let active: Bool
+    @Event advance: (Float) -> Void
+    @State started: Bool = false
+    node {
+        layout(overlay: true, width: started || !motion ? 201.f : 1.f, height: 1,
+               on_resize: { (w,h) => advance(std::clamp((w - 1.f) / 200.f, 0.f, 1.f)); })
+        timer(enabled: active && !started, delay_ms: 0, on_timeout: { started = true; })
+        hit_test(policy: .none)
+        transition(enabled: motion, width: TweenSpec::bezier(1.25, 0.23f, 0.48f, 0.24f, 1.f, 0.13))
+    }
+}
+
+@View TrafficRoute {
+    @Context current: Route = .home
+    @Context motion: Bool = true
+    let ip: fc::IpSession
+    let home: fc::Home
+    let protection: fc::GuardStatus
+    let tick: Int
+    let timeout_ms: Int
+    let sizes: fc::TrafficMetrics
+    let usage: fc::Usage
+    @Event reset: () -> Void
+    @Event change_ip: (fc::IpSession) -> Void
+    @State progress: Float = 0
+    @State tab: Int = 0
+    @State status: fc::diag::View = fc::diag::View{}
+    @State cycle: Int = 0
+    @State observing: Int = 0
+    // A route can remain mounted while it slides out. End the live capture
+    // immediately and let the child finish independently of the view.
+    node {
+        timer(enabled: observing != (current == Route::traffic ? tab : 0), delay_ms: 0, on_timeout: {
+            observing = current == Route::traffic ? tab : 0;
+            status = fc::diag::poll(observing);
+        })
+    }
+    node {
+        timer(enabled: current == Route::traffic && tab != 0, restart: cycle, delay_ms: 250, on_timeout: {
+            cycle = cycle + 1;
+            status = fc::diag::poll(current == Route::traffic ? tab : 0);
+        })
+    }
+    for (run in std::array{ip.revision}) key(run) {
+        IpSweep(active: current == Route::traffic && run > 0, advance: { (p) => progress = p; })
+    }
+    SlidePage(page: .traffic) {
+        TrafficDeck(tab: tab, status: status, timeout_ms: timeout_ms, sizes: sizes,
+                    ip: ip, home: home, protection: protection, progress: motion ? progress : 1.f,
+                    tick: tick, usage: usage, reset: { reset(); }, change_ip: { (next) => change_ip(next); },
+                    choose: { (i) => tab = i; }, refresh: { status = fc::diag::poll(tab); })
+    }
+}
+
+@View TrafficDeck {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context motion: Bool = true
+    let tab: Int
+    let timeout_ms: Int
+    let sizes: fc::TrafficMetrics
+    let status: fc::diag::View
+    let ip: fc::IpSession
+    let home: fc::Home
+    let protection: fc::GuardStatus
+    let progress: Float
+    let tick: Int
+    let usage: fc::Usage
+    @Event reset: () -> Void
+    @Event change_ip: (fc::IpSession) -> Void
+    @Event choose: (Int) -> Void
+    @Event refresh: () -> Void
+    @State shown: Int = -1
+    @State previous: Int = -1
+    @State revision: Int = 0
+    @State cover: Bool = false
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .start)
+        node {
+            timer(enabled: tab != shown && (!motion || shown == previous || tab == previous), delay_ms: 0, on_timeout: {
+                previous = !motion || shown < 0 ? tab : shown;
+                shown = tab;
+                revision = revision + 1;
+            })
+        }
+        timer(enabled: shown != previous, restart: revision, delay_ms: 250, on_timeout: { previous = shown; })
+        for (id in std::array{0, 1, 2}) key(id) {
+            node {
+                layout(width: .fill, height: .fill)
+                stack(h: .stretch, v: .stretch)
+                transform(translate_x: id == shown ? 0.f : id < shown ? -22.f : 22.f)
+                layer(opacity: id == shown ? 1.f : 0.f)
+                transition(enabled: motion && shown != previous && (id == shown || id == previous),
+                           translate_x: TweenSpec::ease_out(.24), opacity: TweenSpec::ease_out(.19))
+                input(enabled: id == shown && shown == tab)
+                hit_test(policy: id == shown && shown == tab ? .passthrough : .none)
+                if (id == shown || id == previous) {
+                    if (id == 0) {
+                        TrafficPage(ip: ip, home: home, protection: protection, progress: progress,
+                                    tick: tick, sizes: sizes, usage: usage, reset: { reset(); },
+                                    change_ip: { (next) => change_ip(next); }, cover_tabs: { (v) => cover = v; })
+                    } else if (id == 1) {
+                        DiagnosticPage(status: status, pad: sizes.pad, timeout_ms: timeout_ms, refresh: { refresh(); })
+                    } else {
+                        TracePage(status: status, pad: sizes.pad, wide: sizes.board_width())
+                    }
+                }
+            }
+        }
+        node {
+            layout(width: traffic_tab_width(sizes), height: 32, margin_left: sizes.pad, margin_top: 13)
+            stack(h: .stretch, v: .center)
+            layer(opacity: cover ? 0.f : 1.f)
+            transition(enabled: motion, opacity: TweenSpec::ease_out(.16))
+            input(enabled: !cover)
+            hit_test(policy: cover ? .none : .passthrough)
+            PreferenceTabs(items: std::vector<std::string>{fc::tr(lang, "diag.stats"), fc::tr(lang, "diag.check"), fc::tr(lang, "diag.trace")},
+                           selected: tab, wide: traffic_tab_width(sizes), choose: { (i) => choose(i); })
+        }
+    }
+}
+
+// Enter JMN through an event so the native callback invalidates the page.
+@View TrafficBackKey {
+    @Event back: () -> Void
+    node {
+        timer(delay_ms: 0, on_timeout: {
+            fc::bind_traffic_back(::jmn::dsl_runtime::bind_view_callback(*this, [this] { back(); }));
+        })
+    }
+}
+
+@View TrafficPage {
+    @Context current: Route = .home
+    @Context motion: Bool = true
+    let ip: fc::IpSession
+    let home: fc::Home
+    let protection: fc::GuardStatus
+    let progress: Float
+    let tick: Int
+    let sizes: fc::TrafficMetrics
+    let usage: fc::Usage
+    @Event reset: () -> Void
+    @Event change_ip: (fc::IpSession) -> Void
+    @Event cover_tabs: (Bool) -> Void
+    @State expanded: Bool = false
+    @State moving: Bool = false
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .end, v: .end)
+        timer(enabled: moving, restart: expanded ? 1 : 2, delay_ms: motion ? card_curve(expanded).duration_sec * 1000 + 15 : 0,
+              on_timeout: { moving = false; })
+        TrafficBackKey(back: {
+            if (current == Route::traffic && expanded) { expanded = false; moving = true; cover_tabs(false); }
+        })
+        node {
+            layout(width: .fill, height: .fill)
+            linear(axis: .vertical, gap: sizes.gap, cross: .start)
+            input(enabled: !expanded && !moving)
+            hit_test(policy: expanded || moving ? .none : .passthrough)
+            layer(opacity: expanded ? 0.f : 1.f)
+            transition(enabled: motion, opacity: TweenSpec::ease_out(expanded ? .30 : .20))
+            SpeedAndSession(tick: tick, sizes: sizes)
+            StatsInfo(sizes: sizes, tick: tick, usage: usage, reset: { reset(); })
+        }
+        ExitCard(sizes: sizes, ip: ip, home: home, progress: progress, protection: protection,
+                 expanded: expanded, moving: moving, change: { (next) => change_ip(next); },
+                 toggle: { expanded = !expanded; moving = true; cover_tabs(expanded); })
+    }
+}

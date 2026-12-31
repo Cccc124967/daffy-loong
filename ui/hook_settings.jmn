@@ -1,0 +1,377 @@
+import "std"
+import cpp "i18n.h"
+import cpp "title_feedback.h"
+import "base.jmn"
+import "config_dialog.jmn"
+import "network_visuals.jmn"
+import cpp "hook_settings.h"
+import cpp "hook_timer_ui.h"
+import cpp "desktop_hooks.h"
+
+func hook_name(lang: fc::Language, index: Int) -> String {
+    if (index == 0) return fc::tr(lang, "settings.hook.start");
+    if (index == 1) return fc::tr(lang, "settings.hook.proxy");
+    if (index == 2) return fc::tr(lang, "settings.hook.disconnect");
+    return fc::tr(lang, "settings.hook.exit");
+}
+
+func hook_icon(index: Int) -> fc::Glyph {
+    if (index == 0) return fc::Glyph::play;
+    if (index == 1) return fc::Glyph::plane;
+    if (index == 2) return fc::Glyph::pulse;
+    return fc::Glyph::close;
+}
+
+func hook_hint(lang: fc::Language, index: Int) -> String {
+    if (index == 0) return fc::tr(lang, "settings.hook.startHint");
+    if (index == 1) return fc::tr(lang, "settings.hook.proxyHint");
+    if (index == 2) return fc::tr(lang, "settings.hook.disconnectHint");
+    return fc::tr(lang, "settings.hook.exitHint");
+}
+
+@View HookSettingRow {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    @Context font_scale: Float = 1
+    let index: Int
+    let item: fc::HookFile
+    @Event revise: (fc::HookFile) -> Void
+    @Event warn: (String) -> Void
+    node {
+        layout(width: .fill, min_height: 64, pad_x: 14, pad_y: 10)
+        linear(axis: .horizontal, cross: .center, gap: 12)
+        paint(color: item.enabled ? tone(dark, 0x203453, 0xE9F2FF) : tone(dark, 0x1E293B, 0xF5F8FD), radius: 10)
+        transition(enabled: motion, background_color: TweenSpec::linear(.14))
+        Icon(glyph: hook_icon(index), size: 19, color: item.enabled ? blue(dark) : sub(dark))
+        Column(width: 0, grow: 1, cross: .start, gap: 4) {
+            Tooltip(text: hook_hint(lang, index)) {
+                Label(value: hook_name(lang, index), size: 14, weight: 600)
+            }
+            if (index == 2 && item.path.empty()) {
+                node {
+                    layout(width: .fill)
+                    text(content: hook_hint(lang, index), size: 12.5 * font_scale, wrap: .word, color: sub(dark))
+                }
+            } else if (item.path.empty()) {
+                Label(value: hook_hint(lang, index), size: 12.5, color: sub(dark))
+            } else {
+                Tooltip(text: item.path) {
+                    Label(value: item.path, size: 12.5, color: sub(dark))
+                }
+            }
+        }
+        if (!item.path.empty()) {
+            Tooltip(text: fc::tr(lang, "settings.hook.clear")) {
+                Action(width: 30, height: 30, run: { revise(fc::HookFile{}); }) {
+                    Icon(glyph: fc::Glyph::trash, size: 16)
+                }
+            }
+        }
+        Action(width: 92, height: 31, gap: 5, normal: tone(dark, 0x263D60, 0xDFEBFF), run: {
+            auto next = item;
+            auto error = fc::browse_hook(next);
+            if (!error.empty()) warn(error);
+            else if (next != item) revise(next);
+        }) {
+            Icon(glyph: fc::Glyph::file, size: 15, color: blue(dark))
+            Label(value: item.path.empty() ? fc::tr(lang, "settings.hook.select") : fc::tr(lang, "settings.hook.change"), size: 12.5, color: blue(dark), weight: 500)
+        }
+        if (item.path.empty()) {
+            Tooltip(text: fc::tr(lang, "settings.hook.chooseFirst")) {
+                node {
+                    layout(width: 38, height: 21)
+                    layer(opacity: .48)
+                    SwitchTrack(checked: false)
+                }
+            }
+        } else {
+            Action(width: 38, height: 36, run: {
+                auto next = item; next.enabled = !next.enabled; revise(next);
+            }) {
+                SwitchTrack(checked: item.enabled)
+            }
+        }
+    }
+}
+
+@View DisconnectProbe {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let checked: Bool
+    @Event toggle: () -> Void
+    node {
+        layout(width: .fill, pad_x: 14)
+        linear(axis: .horizontal, cross: .center, gap: 12)
+        Spacer(width: 19)
+        Column(width: 0, grow: 1, gap: 4, cross: .stretch) {
+            Label(value: fc::tr(lang, "settings.hook.probe"), size: 13.5, weight: 600)
+            node {
+                layout(width: .fill)
+                text(content: fc::tr(lang, "settings.hook.probeHint"), size: 12.5 * font_scale,
+                     wrap: .word, color: sub(dark))
+            }
+        }
+        Action(width: 38, height: 36, run: { toggle(); }) {
+            SwitchTrack(checked: checked)
+        }
+    }
+}
+
+@View TimerEditor {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let plan: fc::TimerDraft
+    @Event revise: (fc::TimerDraft) -> Void
+    @Event warn: (String) -> Void
+    node {
+        layout(width: .fill, pad: 16)
+        linear(axis: .vertical, gap: 15, cross: .stretch)
+        paint(color: tone(dark, 0x1E293B, 0xF5F8FD), radius: 12)
+        Row(width: .fill, height: 36, gap: 10) {
+            Icon(glyph: fc::Glyph::calendar, size: 18, color: blue(dark))
+            Label(value: fc::tr(lang, "timer.after"), weight: 600)
+            Spacer()
+            Column(width: 118) {
+                TextField(value: plan.amount, clearable: false, select_on_focus: true,
+                          background_color: tone(dark, 0x111927, 0xFFFFFF),
+                          border_color: plan.seconds() ? line_color(dark) : tone(dark, 0xFFAC82, 0xBC4727),
+                          on_change: { (v) => auto next = plan; next.amount = v; revise(next); })
+            }
+            OptionPicker(items: fc::timer_units(lang), selected: fc::timer_units(lang)[plan.unit], wide: 132,
+                         choose: { (i) => auto next = plan; next.unit = i; revise(next); })
+        }
+        Row(width: .fill, gap: 8) {
+            for (m in std::array{15, 30, 60, 120}) key(m) {
+                Action(grow: 1, height: 30, normal: plan.seconds() == m * 60 ? tone(dark, 0x284571, 0xDFEBFF) : panel_bg(dark),
+                       run: {
+                           auto next = plan;
+                           next.unit = m < 60 ? 1 : 2;
+                           next.amount = std::to_string(m < 60 ? m : m / 60);
+                           revise(next);
+                       }) {
+                    Label(value: std::to_string(m < 60 ? m : m / 60) + (m < 60 ? " min" : " h"),
+                          size: 13, weight: 500, color: plan.seconds() == m * 60 ? blue(dark) : sub(dark))
+                }
+            }
+        }
+        Hairline()
+        Row(width: .fill, gap: 10) {
+            Icon(glyph: fc::Glyph::play, size: 18, color: blue(dark))
+            Label(value: fc::tr(lang, "timer.action"), weight: 600)
+            Spacer()
+            OptionPicker(items: fc::timer_labels(lang), selected: fc::timer_label(lang, plan.action), wide: 260,
+                         choose: { (i) => auto next = plan; next.action = static_cast<fc::TimedAction>(i); revise(next); })
+        }
+        if (plan.launches()) {
+            Row(width: .fill, gap: 10) {
+                Icon(glyph: fc::Glyph::file, size: 18, color: blue(dark))
+                Column(width: 0, grow: 1, cross: .start, gap: 4) {
+                    Tooltip(text: plan.file.path) {
+                        Label(value: plan.file.path.empty() ? fc::tr(lang, "timer.file") : plan.file.path, size: 13)
+                    }
+                    Label(value: fc::hook_extensions(), size: 12, color: sub(dark))
+                }
+                Action(width: 92, height: 31, normal: tone(dark, 0x263D60, 0xDFEBFF), run: {
+                    auto next = plan;
+                    auto error = fc::browse_hook(next.file);
+                    if (!error.empty()) warn(error);
+                    else if (next.file != plan.file) revise(next);
+                }) {
+                    Label(value: fc::tr(lang, plan.file.path.empty() ? "settings.hook.select" : "settings.hook.change"),
+                          size: 13, weight: 500, color: blue(dark))
+                }
+            }
+        }
+    }
+}
+
+@View RunningTimer {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let plan: fc::TimerDraft
+    @Event finished: () -> Void
+    @State remaining: Int = fc::hook_timer().remaining()
+    @State tick: Int = 0
+    node {
+        layout(width: .fill, pad: 22)
+        linear(axis: .vertical, gap: 12, cross: .center)
+        paint(color: tone(dark, 0x1E293B, 0xF5F8FD), radius: 12)
+        timer(delay_ms: 250, restart: tick, on_timeout: {
+            tick = tick + 1;
+            remaining = fc::hook_timer().remaining();
+            if (!fc::hook_timer().running()) finished();
+        })
+        Label(value: fc::tr(lang, remaining ? "timer.after" : "timer.firing"), size: 13, color: sub(dark))
+        Label(value: fc::countdown(remaining), size: 36, weight: 600, color: blue(dark), family: "Consolas")
+        node {
+            layout(width: 260, height: 5)
+            stack(h: .start, v: .center)
+            paint(color: line_color(dark), radius: 3)
+            node {
+                layout(width: 260.f * remaining / std::max(1, plan.seconds()), height: 5)
+                paint(color: blue(dark), radius: 3)
+                transition(enabled: motion, width: TweenSpec::linear(.3))
+            }
+        }
+        Label(value: fc::timer_label(lang, plan.action), weight: 500)
+        if (plan.launches()) {
+            Tooltip(text: plan.file.path) {
+                Label(value: plan.file.path, size: 12.5, color: sub(dark))
+            }
+        }
+    }
+}
+
+@View TimerButtons {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Event close: () -> Void
+    @Event warn: (String) -> Void
+    let active: Bool
+    let plan: fc::TimerDraft
+    @Event status: (Bool) -> Void
+    Row(width: .fill, height: 35, gap: 10) {
+        if (plan.launches()) {
+            Label(value: fc::tr(lang, "settings.hook.admin"), size: 12.5, color: sub(dark))
+        }
+        Spacer()
+        Action(width: 78, height: 35, normal: tone(dark, 0x273348, 0xEDF2F9), run: { close(); }) {
+            Label(value: fc::tr(lang, "timer.close"), size: 13.5)
+        }
+        if (active) {
+            Action(width: 122, height: 35, normal: tone(dark, 0x482835, 0xFEEBEC), run: {
+                if (fc::hook_timer().cancel()) {
+                    status(false);
+                    warn("");
+                    feedback.success("timer.stopped");
+                } else if (fc::hook_timer().running()) warn(fc::tr(lang, "timer.busy"));
+            }) {
+                Label(value: fc::tr(lang, "timer.cancel"), size: 13.5, weight: 600, color: tone(dark, 0xFF9580, 0xB83D37))
+            }
+        } else {
+            Action(width: 122, height: 35, gap: 5, normal: fc::rgb(0x3578EF), hover: fc::rgb(0x478AFF), run: {
+                auto error = fc::start_timer(plan);
+                warn(error);
+                if (error.empty()) {
+                    status(true);
+                    feedback.success("timer.armed");
+                }
+            }) {
+                Icon(glyph: fc::Glyph::play, size: 15, color: fc::rgb(0xFFFFFF))
+                Label(value: fc::tr(lang, "timer.start"), size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+            }
+        }
+    }
+}
+
+@View HookButtons {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Event close: () -> Void
+    @Event warn: (String) -> Void
+    let draft: fc::HookConfig
+    Row(width: .fill, height: 35, gap: 10) {
+        Column(gap: 3, cross: .start) {
+            Label(value: fc::hook_extensions(), family: "Consolas", size: 12.5, color: sub(dark))
+            Label(value: fc::tr(lang, "settings.hook.admin"), size: 12, color: sub(dark))
+        }
+        Spacer()
+        Action(width: 74, height: 35, normal: tone(dark, 0x273348, 0xEDF2F9), run: { close(); }) {
+            Label(value: fc::tr(lang, "settings.cancel"), size: 13.5)
+        }
+        Action(width: 88, height: 35, normal: fc::rgb(0x3578EF), hover: fc::rgb(0x478AFF), run: {
+            auto error = fc::save_hooks(draft);
+            warn(error);
+            feedback.saved(error.empty());
+            if (error.empty()) {
+                fc::refresh_disconnect_hook();
+                close();
+            }
+        }) {
+            Label(value: fc::tr(lang, "settings.save"), size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+        }
+    }
+}
+
+@View HookEvents {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let draft: fc::HookConfig
+    @Event change: (fc::HookConfig) -> Void
+    @Event warn: (String) -> Void
+    Column(width: .fill, gap: 12) {
+        Row(width: .fill, gap: 7) {
+            Icon(glyph: fc::Glyph::shield, size: 16, color: blue(dark))
+            Label(value: fc::tr(lang, "settings.hook.safety"), size: 12.5, color: sub(dark))
+        }
+        for (i in std::array{0, 1, 2, 3}) key(i) {
+            HookSettingRow(index: i, item: draft.items[i], revise: { (item) =>
+                auto next = draft; next.set_item(i, item); change(next);
+            }, warn: { (error) => warn(error); })
+            if (i == 2 && draft.items[i].enabled) {
+                DisconnectProbe(checked: draft.probe_route, toggle: {
+                    auto next = draft; next.probe_route = !next.probe_route; change(next);
+                })
+            }
+        }
+    }
+}
+
+@View HookSettings {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Event retired: () -> Void
+    @State draft: fc::HookConfig = fc::load_hooks()
+    @State plan: fc::TimerDraft = fc::hook_timer().plan()
+    @State timer_page: Bool = fc::hook_timer().running()
+    @State active: Bool = fc::hook_timer().running()
+    @State closing: Bool = false
+    @State warning: String = ""
+    ConfigDialog(max_width: 630, gap: 12, closing: closing, retired: { retired(); }) {
+        header {
+            Row(width: .fill, height: 32) {
+                SectionTitle(title: fc::tr(lang, "settings.hooks"), glyph: fc::Glyph::file)
+                Spacer()
+                PreferenceTabs(items: std::vector<std::string>{fc::tr(lang, "timer.events"), fc::tr(lang, "timer.tab")},
+                               selected: timer_page ? 1 : 0, wide: 210, choose: { (i) =>
+                    active = fc::hook_timer().running();
+                    timer_page = i == 1;
+                    warning = "";
+                })
+            }
+        }
+        if (timer_page) {
+            Row(width: .fill, gap: 7) {
+                Icon(glyph: fc::Glyph::pulse, size: 16, color: blue(dark))
+                Label(value: fc::tr(lang, "timer.hint"), size: 12.5, color: sub(dark))
+            }
+            if (active) {
+                RunningTimer(plan: plan, finished: { active = false; warning = ""; })
+            } else {
+                TimerEditor(plan: plan, revise: { (next) => plan = next; warning = ""; },
+                            warn: { (error) => warning = error; })
+            }
+        } else {
+            HookEvents(draft: draft, change: { (next) => draft = next; warning = ""; }, warn: { (error) => warning = error; })
+        }
+        footer {
+            if (!warning.empty() || (!timer_page && !draft.readable)) {
+                Label(value: !warning.empty() ? warning : fc::tr(lang, "settings.hook.disabled"), size: 13,
+                      color: tone(dark, 0xFF997E, 0xBB4625))
+                Spacer(height: 9)
+            }
+            if (timer_page) {
+                TimerButtons(active: active, plan: plan, close: { closing = true; },
+                             status: { (value) => active = value; }, warn: { (error) => warning = error; })
+            } else {
+                HookButtons(draft: draft, close: { closing = true; }, warn: { (error) => warning = error; })
+            }
+        }
+    }
+}

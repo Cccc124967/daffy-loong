@@ -1,0 +1,183 @@
+import "std"
+import cpp "i18n.h"
+import cpp "title_feedback.h"
+import "base.jmn"
+import "config_dialog.jmn"
+import "network_visuals.jmn"
+import "log_controls.jmn"
+import cpp "log_settings.h"
+
+@View LogLevelToggle {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let index: Int
+    let checked: Bool
+    @Event toggle: () -> Void
+
+    Action(grow: 1, height: 36, gap: 8,
+           normal: checked ? tone(dark, 0x233859, 0xE8F1FF) : tone(dark, 0x202A3C, 0xF2F5FA),
+           run: { toggle(); }) {
+        node {
+            layout(width: 7, height: 7)
+            paint(color: log_color(dark, index + 1), radius: 4)
+        }
+        Label(value: fc::log_level_name(lang, index + 1), size: 13.5, weight: 500, color: checked ? ink(dark) : sub(dark))
+        node {
+            layout(width: 15, height: 15)
+            stack(h: .center, v: .center)
+            paint(radius: 5, color: checked ? fc::rgb(0x3578EF) : clear())
+            border(radius: 5, width: 1, color: checked ? clear() : sub(dark))
+            transition(enabled: motion, background_color: TweenSpec::ease_out(.15))
+            node {
+                layer(opacity: checked ? 1.f : 0.f)
+                transform(scale_x: checked ? 1.f : .55f, scale_y: checked ? 1.f : .55f, pivot_x: .5, pivot_y: .5)
+                transition(enabled: motion, opacity: TweenSpec::ease_out(.12),
+                           scale_x: SpringSpec::snappy(), scale_y: SpringSpec::snappy())
+                Icon(glyph: fc::Glyph::check, size: 13, color: fc::rgb(0xFFFFFF))
+            }
+        }
+    }
+}
+
+@View LogSettingsForm {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let draft: fc::LogOptions
+    let filename: String
+    @Event change: (fc::LogOptions, String) -> Void
+    Column(width: .fill, gap: 14) {
+        Column(width: .fill, gap: 8) {
+            Label(value: fc::tr(lang, "settings.log.folder"), size: 13.5, weight: 600)
+            Row(width: .fill, gap: 10) {
+                Column(grow: 1) {
+                    TextField(value: draft.folder, placeholder: fc::tr(lang, "settings.log.placeholder"), select_on_focus: true, max_length: 512,
+                              background_color: tone(dark, 0x111927, 0xF5F8FD), border_color: line_color(dark),
+                              on_change: { (v) =>
+                                  auto next = draft; next.folder = v; change(next, "");
+                              })
+                }
+                Action(width: 94, height: 35, normal: tone(dark, 0x273348, 0xEDF2F9), run: {
+                    auto next = draft;
+                    auto issue = fc::pick_log_folder(next.folder);
+                    change(next, issue);
+                }) {
+                    Label(value: fc::tr(lang, "settings.log.browse"), size: 13.5)
+                }
+            }
+        }
+        Action(width: .fill, height: 46, start: true, run: {
+            auto next = draft; next.write = !next.write; change(next, "");
+        }) {
+            Column(grow: 1, cross: .start, gap: 4) {
+                Label(value: fc::tr(lang, "settings.log.write"), size: 14, weight: 500)
+                Label(value: !draft.write ? fc::tr(lang, "settings.log.memory") :
+                             draft.folder != fc::log_options().folder ? fc::tr(lang, "settings.log.newFolder") :
+                             fc::tf(lang, "settings.log.append", filename),
+                      size: 12.5, color: sub(dark))
+            }
+            SwitchTrack(checked: draft.write)
+        }
+        Hairline()
+        Column(width: .fill, gap: 10) {
+            Row(width: .fill, gap: 10) {
+                Label(value: fc::tr(lang, "settings.log.filter"), size: 13.5, weight: 600)
+                Label(value: draft.levels == 0 ? fc::tr(lang, "settings.log.paused") : fc::tr(lang, "settings.log.include"),
+                      size: 12.5, color: draft.levels == 0 ? log_color(dark, 2) : sub(dark))
+            }
+            Row(width: .fill, gap: 9) {
+                for (i in option_indices(4)) key(i) {
+                    LogLevelToggle(index: i, checked: draft.includes(i), toggle: {
+                        auto next = draft; next.levels ^= 1 << i; change(next, "");
+                    })
+                }
+            }
+        }
+        Hairline()
+    }
+}
+
+@View LogSettings {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Event retired: () -> Void
+    @Event cleared: () -> Void
+    @State draft: fc::LogOptions = fc::log_options()
+    @State filename: String = fc::log_filename()
+    @State warning: String = fc::log_settings_warning()
+    @State confirming: Bool = false
+    @State cleaned: Bool = false
+    @State closing: Bool = false
+
+    ConfigDialog(max_width: 564, closing: closing, retired: { retired(); }) {
+        header {
+            Row(width: .fill, height: 32) {
+                SectionTitle(title: fc::tr(lang, "settings.log"), glyph: fc::Glyph::logs)
+                Spacer()
+                Action(height: 30, pad_x: 10, gap: 4, normal: tone(dark, 0x22385B, 0xE6F0FF), run: {
+                    confirming = false;
+                    warning = fc::open_log_folder(draft.folder);
+                    if (!warning.empty()) feedback.error("notice.open_failed");
+                }) {
+                    Label(value: fc::tr(lang, "settings.log.open"), size: 13, color: blue(dark))
+                    Icon(glyph: fc::Glyph::right, size: 14, color: blue(dark))
+                }
+            }
+        }
+        LogSettingsForm(draft: draft, filename: filename, change: { (next, issue) =>
+            draft = next; warning = issue; confirming = false;
+        })
+        footer {
+            if (!warning.empty()) {
+                Label(value: warning, size: 13, color: log_color(dark, 3))
+                Spacer(height: 10)
+            }
+            if (confirming) {
+                Label(value: fc::tf(lang, "settings.log.confirm", filename),
+                      size: 12.5, color: log_color(dark, 3))
+                Spacer(height: 10)
+            }
+            Row(width: .fill, height: 35, gap: 10) {
+                if (!confirming) {
+                    Action(height: 35, pad_x: 10, gap: 6, normal: tone(dark, 0x402831, 0xFFEEEE), run: {
+                        cleaned = false;
+                        if (draft.folder != fc::log_options().folder) {
+                            warning = fc::tr(lang, "settings.log.saveFirst");
+                            return;
+                        }
+                        filename = fc::log_filename();
+                        warning = ""; confirming = true;
+                    }) {
+                        Icon(glyph: fc::Glyph::trash, size: 15, color: log_color(dark, 3))
+                        Label(value: fc::tr(lang, "settings.log.clear"), size: 13, weight: 500, color: log_color(dark, 3))
+                    }
+                    if (cleaned) { Label(value: fc::tr(lang, "settings.log.cleared"), size: 12.5, color: green(dark)) }
+                }
+                Spacer()
+                Action(width: 74, height: 35, normal: tone(dark, 0x273348, 0xEDF2F9), run: {
+                    if (confirming) confirming = false;
+                    else closing = true;
+                }) {
+                    Label(value: fc::tr(lang, "settings.cancel"), size: 13.5)
+                }
+                Action(width: 94, height: 35, normal: confirming ? fc::rgb(0xCB4247) : fc::rgb(0x3578EF),
+                       hover: confirming ? fc::rgb(0xDC5050) : fc::rgb(0x478AFF), run: {
+                    if (confirming) {
+                        confirming = false;
+                        warning = fc::clear_log_file(filename);
+                        filename = fc::log_filename();
+                        if (warning.empty()) { cleared(); cleaned = true; }
+                        else feedback.error("notice.logs_failed");
+                        return;
+                    }
+                    warning = fc::save_log_options(draft);
+                    feedback.saved(warning.empty());
+                    if (warning.empty()) closing = true;
+                }) {
+                    Label(value: confirming ? fc::tr(lang, "settings.log.clearNow") : fc::tr(lang, "settings.save"), size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+                }
+            }
+        }
+    }
+}

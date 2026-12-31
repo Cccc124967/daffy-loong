@@ -1,0 +1,317 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "config_dialog.jmn"
+import "config_nav.jmn"
+import cpp "config_demo.h"
+import cpp "yaml_documents.h"
+import cpp "preferences.h"
+import cpp "title_feedback.h"
+import cpp "home_proxy.h"
+import cpp "lan_table.h"
+
+func config_indices(count: Int) -> List<Int> {
+    std::vector<int> ids;
+    for (int i = 0; i < count; ++i) ids.push_back(i);
+    return ids;
+}
+
+@View ConfigMenuRows {
+    @Context dark: Bool = true
+    let items: List<String>
+    let selected: Int
+    @Event pick: (Int) -> Void
+    Column(width: .fill, gap: 2) {
+        for (i in config_indices(int(items.size()))) key(i) {
+            Action(width: .fill, height: 32, pad_x: 9, start: true,
+                   normal: i == selected ? tone(dark, 0x233B61, 0xE6F0FF) : clear(), run: { pick(i); }) {
+                Column(grow: 1, cross: .start) {
+                    Tooltip(text: items[i].size() > 13 ? items[i] : "") {
+                        Label(value: items[i], size: 13, color: i == selected ? blue(dark) : ink(dark), weight: i == selected ? 600 : 400)
+                    }
+                }
+                if (i == selected) { Icon(glyph: fc::Glyph::check, size: 16, color: blue(dark)) }
+            }
+        }
+    }
+}
+
+@View ConfigMenu {
+    @Context dark: Bool = true
+    @Context lang: fc::Language = fc::Language::zh
+    @Context motion: Bool = true
+    let items: List<String>
+    let selected: Int
+    let compact: Bool
+    @Event pick: (Int) -> Void
+    @Event manage: (Int) -> Void
+    @State opened: Bool = false
+    node {
+        stack(h: .center, v: .center)
+        Action(height: 35, gap: 7, pad_x: 4, run: { opened = true; }) {
+            node {
+                layout(max_width: compact ? 128 : 202)
+                Tooltip(text: items[selected].size() > (compact ? 8 : 14) ? items[selected] : "") {
+                    Label(value: items[selected], size: compact ? 17 : 18, weight: 700)
+                }
+            }
+            node {
+                layout(width: 14, height: 14)
+                transform(rotation_deg: opened ? -90.f : 90.f, pivot_x: .5, pivot_y: .5)
+                transition(enabled: motion, rotation_deg: TweenSpec::ease_out(.2))
+                Icon(glyph: fc::Glyph::right, size: 14)
+            }
+        }
+        if (opened) {
+            node {
+                popover(attach: .parent, placement: .bottom_right, flip: true, kind: .transient,
+                        enter_ms: motion ? 160 : 0, exit_ms: motion ? 110 : 0, on_dismiss: { opened = false; })
+                layout(width: 256, pad: 6)
+                transform(translate_y: 5)
+                linear(axis: .vertical, cross: .stretch)
+                focus_group(axis: .vertical, wrap: true, follow_pointer: true)
+                paint(color: panel_bg(dark), radius: 10)
+                border(width: 1, radius: 10, color: line_color(dark))
+                shadow(color: fc::rgb(0x061834, dark ? .4f : .17f), blur: 14, offset_y: 4, radius: 10)
+                ScrollView(height: std::min(236.f, items.size() * 34.f - 2.f), chain: false, elastic: motion, show_bars: true) {
+                    ConfigMenuRows(items: items, selected: selected, pick: { (idx) => opened = false; pick(idx); })
+                }
+                Spacer(height: 5, grow: 0)
+                Hairline()
+                Spacer(height: 5, grow: 0)
+                Row(width: .fill, gap: 4) {
+                    Action(grow: 1, height: 31, gap: 5, run: { opened = false; manage(2); }) {
+                        Icon(glyph: fc::Glyph::type, size: 15, color: blue(dark))
+                        Label(value: fc::tr(lang, "config.profile.rename"), size: 13, color: blue(dark))
+                    }
+                    Action(grow: 1, height: 31, gap: 5, run: { opened = false; manage(3); }) {
+                        Icon(glyph: fc::Glyph::trash, size: 15, color: tone(dark, 0xFF9580, 0xB83D37))
+                        Label(value: fc::tr(lang, "config.action.delete"), size: 13, color: tone(dark, 0xFF9580, 0xB83D37))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View ConfigProfileDialog {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let demo: fc::ConfigDemo
+    let operation: Int
+    let initial: String
+    let busy: Bool
+    @Event change: (fc::ConfigDemo) -> Void
+    @Event close: () -> Void
+    @State name: String = ""
+    @State touched: Bool = false
+    @State error: String = ""
+    @State closing: Bool = false
+    ConfigDialog(max_width: 452, pad: 22, gap: 14, closing: closing, retired: { close(); }) {
+        header {
+            SectionTitle(title: fc::tr(lang, operation == 1 ? "config.profile.new" : operation == 2 ?
+                         "config.profile.rename_title" : "config.profile.delete_title"),
+                         glyph: operation == 3 ? fc::Glyph::trash : fc::Glyph::file)
+        }
+        if (operation == 3) {
+            Label(value: initial, size: 15, weight: 600)
+        } else {
+            TextField(value: touched ? name : initial, autofocus: true, select_on_focus: true, max_length: 16,
+                      placeholder: fc::tr(lang, "config.profile.name"),
+                      on_change: { (v) => touched = true; name = v; error = ""; })
+        }
+        node {
+            layout(width: .fill)
+            text(content: !error.empty() ? error : fc::tr(lang, operation == 1 ? "config.profile.new_hint" :
+                          operation == 2 ? "config.profile.rename_hint" : "config.profile.delete_hint"),
+                 wrap: .word, size: 13 * font_scale, color: error.empty() ? sub(dark) : tone(dark, 0xFF9580, 0xB83D37))
+        }
+        footer {
+            Row(width: .fill, gap: 10, height: 34) {
+                Spacer()
+                Action(width: 74, run: { closing = true; }) { Label(value: fc::tr(lang, "config.action.cancel"), size: 13) }
+                Action(pad_x: 16, normal: fc::rgb(operation == 3 ? 0xCA3C46 : 0x3578EF),
+                       hover: fc::rgb(operation == 3 ? 0xDB4C54 : 0x488AFF), run: {
+                    if (busy || closing) return;
+                    if (!fc::home_proxy().allow_change(feedback)) return;
+                    auto next = demo;
+                    const auto label = touched ? name : initial;
+                    error = operation == 1 ? fc::create_profile(next, label, lang) :
+                            operation == 2 ? fc::rename_profile(next, label, lang) : fc::delete_profile(next, lang);
+                    if (error.empty()) { closing = true; change(next); }
+                }) {
+                    Label(value: fc::tr(lang, operation == 1 ? "config.action.create" : operation == 2 ?
+                          "config.profile.rename" : "config.action.confirm_delete"), color: fc::rgb(0xFFFFFF), size: 13, weight: 600)
+                }
+            }
+        }
+    }
+}
+
+// Keep the same slot for the status and local-save action so a form edit
+// doesn't move the profile picker or the YAML toggle.
+@View ConfigProfileStatus {
+    @Context engine: fc::DesktopCoreView = fc::DesktopCoreView{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    @Context font_scale: Float = 1
+    let demo: fc::ConfigDemo
+    let ready: Bool
+    @Event save: () -> Void
+    node {
+        layout(width: (lang == fc::Language::zh ? 106.f : 122.f) * font_scale, height: 34)
+        stack(h: .start, v: .center)
+        node {
+            layer(opacity: ready ? 0.f : 1.f)
+            transform(translate_y: ready ? -7.f : 0.f)
+            transition(enabled: motion, opacity: TweenSpec::ease_out(.14), translate_y: TweenSpec::ease_out(.18))
+            hit_test(policy: ready ? .none : .passthrough)
+            Tooltip(text: fc::tr(lang, demo.patch_failed() ? "yaml.patch_tip" : demo.invalid_file() ? "yaml.read_error" :
+                                     demo.extended() ? "yaml.extended_tip" : demo.stored() ? "yaml.local_tip" : "config.profile.temporary_hint")) {
+                Label(value: fc::tr(lang, demo.patch_failed() ? "yaml.patch_failed" : demo.invalid_file() ? "config.profile.invalid_file" :
+                                    demo.modified() ? "yaml.unsynced" : demo.stored() ? "yaml.persisted" : "config.profile.demo"),
+                      size: 12.5, color: demo.patch_failed() || demo.invalid_file() ? tone(dark, 0xFF997E, 0xB63535) : sub(dark))
+            }
+        }
+        node {
+            layer(opacity: ready ? 1.f : 0.f)
+            transform(translate_y: ready ? 0.f : 8.f, scale_x: ready ? 1.f : .9f,
+                      scale_y: ready ? 1.f : .9f, pivot_x: .5, pivot_y: .5)
+            transition(enabled: motion, opacity: TweenSpec::ease_out(.16), translate_y: TweenSpec::ease_out(.22),
+                       scale_x: TweenSpec::ease_out(.2), scale_y: TweenSpec::ease_out(.2))
+            input(enabled: ready)
+            hit_test(policy: ready ? .passthrough : .none)
+            if (engine.running && demo.profile().allow_lan) {
+                Tooltip(text: fc::tf(lang, "config.lan.apply_tip", demo.profile().bind_address, demo.profile().mixed_port)) {
+                    Action(height: 31, pad_x: 8, gap: 4, normal: tone(dark, 0x493225, 0xFFF1DF),
+                           run: { if (ready) save(); }) {
+                        Icon(glyph: fc::Glyph::connections, size: 15, color: tone(dark, 0xFFBC84, 0x99440D))
+                        Label(value: fc::tr(lang, "config.lan.apply"), size: 13, weight: 600,
+                              color: tone(dark, 0xFFBC84, 0x99440D))
+                    }
+                }
+            } else {
+                Tooltip(text: fc::tr(lang, engine.running ? "yaml.apply_tip" : "yaml.save_tip")) {
+                    Action(height: 31, pad_x: 9, gap: 4, normal: tone(dark, 0x1B3B3B, 0xE0F8F0),
+                           run: { if (ready) save(); }) {
+                        Icon(glyph: fc::Glyph::check, size: 15, color: green(dark))
+                        Label(value: fc::tr(lang, !engine.running ? "config.action.save" :
+                                             demo.stored() && !demo.modified() ? "yaml.apply_saved" : "sync.save"),
+                              size: 13, weight: 600, color: green(dark))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View ConfigHeaderToggle {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    let invalid: Bool
+    let preview: Bool
+    @Event toggle: () -> Void
+    Action(height: 34, gap: 6, pad_x: 13, normal: fc::rgb(0x3578EF),
+           hover: fc::rgb(0x488AFF), press: fc::rgb(0x2867CB), run: {
+        if (!invalid) toggle();
+        else if (!fc::open_data_directory()) feedback.error("notice.open_failed");
+    }) {
+        Icon(glyph: !invalid && preview ? fc::Glyph::sliders : fc::Glyph::file, size: 16, color: fc::rgb(0xFFFFFF))
+        Label(value: fc::tr(lang, invalid ? "yaml.open_data" : preview ? "config.profile.back" : "config.profile.yaml"),
+              size: 13, weight: 600, color: fc::rgb(0xFFFFFF))
+    }
+}
+
+@View ConfigProfileError {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let path: String
+    Row(width: .fill, height: tight(window) ? 33 : 37, gap: 8) {
+        Icon(glyph: fc::Glyph::info, size: 17, color: tone(dark, 0xFF997E, 0xB63535))
+        Label(value: fc::tr(lang, "yaml.read_error"), size: 12.5, color: tone(dark, 0xFF997E, 0xB63535))
+        Column(width: 0, grow: 1, cross: .end) {
+            Tooltip(text: path) {
+                Label(value: path, family: "Consolas", size: 12.5, color: sub(dark))
+            }
+        }
+    }
+}
+
+@View ConfigHeaderNav {
+    let demo: fc::ConfigDemo
+    let active: Int
+    let sizes: fc::ConfigLayout
+    @Event choose: (Int) -> Void
+    if (demo.invalid_file()) {
+        ConfigProfileError(path: fc::profile_file_label(demo))
+    } else {
+        ConfigNav(nodes: demo.text_only(2) ? -1 : int(demo.profile().nodes.size()),
+                  groups: demo.text_only(3) ? -1 : int(demo.profile().groups.size()),
+                  rules: demo.text_only(4) ? -1 : int(demo.profile().rules.size()),
+                  sizes: sizes, active: active, choose: { (i) => choose(i); })
+    }
+}
+
+@View ConfigAddProfile {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Event run: () -> Void
+    Action(height: 34, gap: 5, pad_x: 11, normal: tone(dark, 0x222F44, 0xEDF3FD),
+           run: { run(); }) {
+        Label(value: "＋", color: blue(dark), size: 16, weight: 600)
+        Label(value: fc::tr(lang, "config.profile.add"), size: 13, weight: 500)
+    }
+}
+
+@View ConfigHeader {
+    @Context engine: fc::DesktopCoreView = fc::DesktopCoreView{}
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let demo: fc::ConfigDemo
+    let sizes: fc::ConfigLayout
+    let active: Int
+    let busy: Bool
+    @Event save: () -> Void
+    @Event change: (fc::ConfigDemo) -> Void
+    @Event choose: (Int) -> Void
+    @Event toggle: () -> Void
+    @State form_id: Int = 0
+    @State operation: Int = 0
+    @State initial: String = ""
+    Pane(width: .fill, height: sizes.heading, grow: 0, inner: sizes.pad) {
+        Row(width: .fill, gap: sizes.compact ? 7 : 10, height: tight(window) ? 35 : 39) {
+            node {
+                layout(width: 35, height: 35)
+                stack(h: .center, v: .center)
+                paint(color: tone(dark, 0x233D62, 0xE3EFFF), radius: 10)
+                Icon(glyph: fc::Glyph::file, size: 21, color: blue(dark))
+            }
+            ConfigMenu(items: demo.display_names(lang), selected: demo.selected, compact: sizes.compact,
+                       pick: { (idx) => if (busy || !fc::home_proxy().allow_change(feedback)) return;
+                                           auto next = demo; next.select(idx); change(next); },
+                       manage: { (op) => if (!busy) { initial = demo.display_name(lang, demo.selected); operation = op; } })
+            // A node or subscription can change without an edit to the saved YAML.
+            ConfigProfileStatus(demo: demo, ready: active >= 0 && !busy && !demo.invalid_file() &&
+                                !demo.patch_failed() && (demo.modified() || !demo.stored() || engine.running),
+                                save: { save(); })
+            Spacer()
+            ConfigAddProfile(run: { if (!busy) { initial = ""; operation = 1; } })
+            ConfigHeaderToggle(invalid: demo.invalid_file(), preview: active < 0, toggle: { toggle(); })
+        }
+        Spacer()
+        Hairline()
+        Spacer()
+        ConfigHeaderNav(demo: demo, active: active, sizes: sizes, choose: { (i) => choose(i); })
+        if (operation > 0) {
+            for (ticket in std::array{form_id}) key(ticket) {
+                ConfigProfileDialog(demo: demo, operation: operation, initial: initial, busy: busy,
+                    change: { (next) => change(next); if (operation != 2) choose(0); },
+                    close: { form_id = form_id + 1; operation = 0; })
+            }
+        }
+    }
+}

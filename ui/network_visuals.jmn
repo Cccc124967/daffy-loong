@@ -1,0 +1,117 @@
+import "std"
+import "base.jmn"
+import cpp "artwork.h"
+import cpp "proxy_sky.h"
+import cpp "tray.h"
+
+@View SceneLayer {
+    let index: Int
+    let tall: Float
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .end, v: .center)
+        image(source: fc::node_sky(index), fit: .fill)
+        node {
+            layout(width: .fill, max_width: tall * 3.f, height: .fill)
+            image(source: fc::node_landscape(index), fit: .cover)
+        }
+    }
+}
+
+// Crossfade one opaque panorama over another. Swap only the hidden layer,
+// reverse immediately on a return trip, and coalesce faster switches.
+@View DestinationArt {
+    @Context motion: Bool = true
+    let target: Int
+    let tall: Float
+    @State lower: Int = -2
+    @State upper: Int = -2
+    @State raised: Bool = false
+    @State blending: Bool = false
+    @State revision: Int = 0
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .stretch, v: .stretch)
+        hit_test(policy: .none)
+        timer(enabled: blending, restart: revision, delay_ms: 480, on_timeout: { blending = false; })
+        node {
+            timer(enabled: target != (raised ? upper : lower) &&
+                           (!motion || !blending || target == (raised ? lower : upper)),
+                  delay_ms: 0, on_timeout: {
+                      if (lower == -2 || !motion) {
+                          lower = target; upper = -2; raised = false; blending = false;
+                      } else {
+                          if (raised) lower = target; else upper = target;
+                          raised = !raised;
+                          blending = true;
+                          revision = revision + 1;
+                      }
+                  })
+        }
+        SceneLayer(index: lower == -2 || !motion ? target : lower, tall: tall)
+        node {
+            layout(width: .fill, height: .fill)
+            stack(h: .stretch, v: .stretch)
+            layer(opacity: motion && raised ? 1.f : 0.f)
+            transition(enabled: motion, opacity: TweenSpec::ease_in_out(0.46))
+            if (upper != -2) { SceneLayer(index: upper, tall: tall) }
+        }
+    }
+}
+
+@View SwitchTrack {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let checked: Bool
+    node {
+        layout(width: 38, height: 21, pad: 3)
+        linear(axis: .horizontal, cross: .center)
+        transition(enabled: motion, background_color: TweenSpec::linear(0.14))
+        paint(color: checked ? tone(dark, 0x488DFF, 0x357FF3) : tone(dark, 0x495975, 0xAABBD3), radius: 11)
+        node {
+            layout(width: 15, height: 15)
+            paint(color: fc::rgb(0xFFFFFF), radius: 8)
+            transform(translate_x: checked ? 17 : 0)
+            transition(enabled: motion, translate_x: TweenSpec::linear(0.14))
+        }
+    }
+}
+
+@View StatusLight {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let active: Bool
+    @State bright: Bool = false
+    node {
+        layout(width: 6, height: 6)
+        timer(enabled: motion && active, delay_ms: 1250, restart: bright ? 1 : 0,
+              on_timeout: { bright = !bright; })
+        paint(color: active ? tone(dark, 0x5AF3CF, 0x009E78) : tone(dark, 0x8698B2, 0x8999B1), radius: 3)
+        shadow(color: active ? fc::rgb(0x2EFAD2, motion && bright ? 0.60f : 0.14f) : clear(),
+               blur: 7, spread: 2, radius: 3)
+        transition(enabled: motion, shadow_color: TweenSpec::ease_out(1.2),
+                   background_color: TweenSpec::linear(0.16))
+    }
+}
+
+@View ProxySkyLayer {
+    @Context dark: Bool = true
+    let target: fc::SkyMode
+    @State sky: fc::ProxySky
+    @State wide: Float = 0
+    @State tall: Float = 0
+    @State tick: Int = 0
+    @State asleep: Bool = false
+    node {
+        layout(width: .fill, height: .fill, on_resize: { (w,h) => wide = w; tall = h; })
+        hit_test(policy: .none)
+        timer(restart: tick, delay_ms: asleep ? 250 : 16, on_timeout: {
+            asleep = !fc::desktop_visible();
+            tick = (tick + 1) % 1000000;
+        })
+        image(source: sky.snapshot(asleep ? -2 : tick, target, wide, tall,
+                                   window.display().dpi_scale * window.display().backing_scale, dark),
+              radius: 12, fit: .fill)
+    }
+}
+

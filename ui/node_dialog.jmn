@@ -1,0 +1,78 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import "node_tools.jmn"
+import "modal_glass.jmn"
+import cpp "form_flight.h"
+
+// Keep the live fields at their final layout size. Only the surface and
+// transforms change during flight, so focus and in-progress edits survive.
+@View NodeDialog {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    @Context theme: UITheme = UITheme::light()
+    let kind: NodeOperation
+    let pose: fc::FormFlight
+    let tall: Float
+    let closing: Bool
+    let origin_gone: Bool
+    @Event measure_width: (Float) -> Void
+    @Event measure_height: (Float) -> Void
+    @Event dismiss: () -> Void
+    @Event retired: () -> Void
+    @Content children
+
+    node {
+        popover(attach: .window, kind: .modal, on_dismiss: { dismiss(); })
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        timer(enabled: closing && (!motion || pose.progress <= 0.0001f), delay_ms: 0, on_timeout: { retired(); })
+        node {
+            layout(width: .fill, height: .fill)
+            ModalGlass(progress: pose.progress)
+            hit_test(policy: .opaque)
+        }
+        node {
+            layout(width: !motion || (tall > 0 && !closing) ? fc::FormFlight::width : fc::FormFlight::launch_width,
+                   height: pose.height, on_resize: { (w, h) => measure_width(w); })
+            paint(color: theme.palette.surface, radius: theme.radii.lg)
+            layer(opacity: std::min(1.f, pose.progress * (origin_gone ? 4.f : 20.f)))
+            transform(translate_x: pose.x, translate_y: pose.surface_y)
+            // Allow 30 ms more than the 340 ms subscription tab slide in either direction.
+            transition(enabled: motion, width: TweenSpec::bezier(0.37, 0.19f, 0.79f, 0.31f, 1.f))
+        }
+        node {
+            layout(width: fc::FormFlight::width, max_height: window.height() - 32, pad: fc::FormFlight::pad,
+                   on_resize: { (w,h) => measure_height(h); })
+            linear(axis: .vertical, gap: tight(window) ? 12 : 16, cross: .stretch)
+            transform(translate_x: pose.x, translate_y: pose.y,
+                      scale_x: pose.progress, scale_y: pose.progress, pivot_x: 0.5, pivot_y: 0.5)
+            layer(opacity: pose.body)
+            input(enabled: !closing)
+            hit_test(policy: !closing && pose.body > 0.65f ? .opaque : .none)
+            Row(width: .fill, height: fc::FormFlight::icon, main: .end, gap: 10) {
+                Action(width: 30, height: 30, run: { dismiss(); }) {
+                    Icon(glyph: fc::Glyph::close, size: 17)
+                }
+            }
+            children()
+        }
+        node {
+            layout(width: fc::FormFlight::width, height: tall, pad: fc::FormFlight::pad)
+            stack(h: .start, v: .start)
+            transform(translate_x: pose.header_x, translate_y: pose.header_y)
+            // The first successful add replaces the empty-state launcher.
+            layer(opacity: origin_gone ? std::min(1.f, pose.progress * 4.f) : 1.f)
+            hit_test(policy: .none)
+            Row(height: fc::FormFlight::icon, gap: 11) {
+                OperationIcon(kind: kind, tile_alpha: pose.tile_alpha)
+                node {
+                    transform(translate_x: pose.title_x, translate_y: pose.title_y,
+                              scale_x: pose.title_scale, scale_y: pose.title_scale, pivot_x: 0.5, pivot_y: 0.5)
+                    Label(value: operation_title(lang, kind), size: 17, weight: pose.progress > 0.5f ? 600 : 500)
+                }
+            }
+        }
+    }
+}

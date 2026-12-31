@@ -1,0 +1,847 @@
+import "std"
+import "base.jmn"
+import "shell.jmn"
+import "startup.jmn"
+import "overview.jmn"
+import "home_cards.jmn"
+import "groups.jmn"
+import "traffic.jmn"
+import "routes.jmn"
+import "nodes.jmn"
+import "settings.jmn"
+import "config_page.jmn"
+import "logs.jmn"
+import "preferences.jmn"
+import "mcp_session.jmn"
+import cpp "home_model.h"
+import cpp "config_routes.h"
+import cpp "yaml_documents.h"
+import cpp "profile_sync.h"
+import cpp "log_events.h"
+import cpp "title_results.h"
+import cpp "log_settings.h"
+import cpp "core_log_view.h"
+import cpp "desktop_hooks.h"
+import cpp "shortcut_settings.h"
+import cpp "preferences.h"
+import cpp "network_settings.h"
+import cpp "core_updates.h"
+import cpp "app_update.h"
+import cpp "runtime_reload.h"
+import cpp "relaunch.h"
+import cpp "desktop_relaunch.h"
+import cpp "speed.h"
+import cpp "feeds.h"
+import cpp "desktop_core.h"
+import cpp "home_proxy.h"
+import cpp "tray.h"
+import cpp "daffy_background.h"
+import cpp "traffic.h"
+import cpp "ip_session.h"
+
+@View HomeSummary {
+    let home: fc::Home
+    let wide: Float
+    @Event pick: () -> Void
+    @Event edit: (fc::Home) -> Void
+    @Event details: () -> Void
+    Column(grow: 1, gap: tight(window) ? 11 : 15) {
+        Destination(current: fc::current_group(home), yaml_target: home.yaml_target,
+                    latency: fc::group_delay(fc::current_group(home)), tall: destination_height(window, wide),
+                    narrow: wide < 720, pick: { pick(); })
+        Subscription(home: home, profile: fc::subscriptions()[home.subscription],
+                     narrow: wide < 720, edit: { (next) => edit(next); }, details: { details(); })
+    }
+}
+
+// Own the transfer above both sliding pages. Leaving the page must not
+// discard an in-flight refresh or publish a completed job twice.
+@View FeedPoll {
+    @Event refresh: () -> Void
+    @State cycle: Int = 0
+    node {
+        timer(restart: cycle, delay_ms: 160, on_timeout: {
+            refresh();
+            cycle = (cycle + 1) % 100000;
+        })
+    }
+}
+
+// Watch completed readings too. A core restart can reuse the same PID and
+// port without changing the visible engine status. Keep idle ticks local.
+@View ServicePoll {
+    let busy: Bool
+    @Event refresh: () -> Void
+    @State cycle: Int = 0
+    node {
+        hit_test(policy: .none)
+        timer(restart: cycle, delay_ms: busy ? 100 : 350, on_timeout: {
+            refresh();
+            cycle = (cycle + 1) % 100000;
+        })
+    }
+}
+
+@View HomeDashboard {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    let home: fc::Home
+    let checks: fc::Checks
+    let wide: Float
+    let dialog: Bool
+    let timeout_ms: Int
+    @Event test: (Int) -> Void
+    @Event open: (Route) -> Void
+    @Event setup: () -> Void
+    @Event edit: (fc::Home) -> Void
+    @Event sheet: (fc::GroupSheet) -> Void
+    provide(route_timeout: timeout_ms) {
+        HomeBoard(home: home, wide: wide, checks: checks, test: { (site) => test(site); },
+                  right: std::clamp(wide * 0.40f, 274.f, 450.f),
+                  tall: window.height() - (tight(window) ? 67.f : 88.f),
+                  top: destination_height(window, wide) + (tight(window) ? 144.f : 166.f),
+                  dialog: dialog, edit: { (next) => edit(next); }, sheet: { (next) => sheet(next); }) {
+            HomeSummary(home: home, wide: wide, pick: { sheet(fc::GroupSheet::list()); },
+                        edit: { (next) => edit(next); }, details: { open(Route::nodes); })
+            Network(home: home, wide: std::clamp(wide * 0.40f, 274.f, 450.f),
+                    config: { open(Route::config); }, setup: { setup(); },
+                    system: { if (fc::home_proxy().allow_change(feedback)) edit(fc::toggle_system(home)); },
+                    tun: { if (fc::home_proxy().allow_change(feedback)) edit(fc::toggle_tun(home)); },
+                    mode: { (choice) => if (fc::home_proxy().allow_change(feedback)) edit(fc::set_mode(home, choice)); })
+        }
+    }
+}
+
+@View HomeAndNodes {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @State transfer: fc::feed::Status = fc::feed::Status{}
+    let home: fc::Home
+    let timeout_ms: Int
+    let demo: fc::ConfigDemo
+    @State sheet: fc::GroupSheet = fc::GroupSheet{}
+    @State browsing_local: Bool = false
+    @State managing_entry: Bool = false
+    let checks: fc::Checks
+    @Event test: (Int) -> Void
+    let wide: Float
+    @Event open: (Route) -> Void
+    @Event setup: () -> Void
+    @Event edit: (fc::Home) -> Void
+    provide(feed_status: transfer) {
+      node {
+        layout(width: .fill, height: .fill)
+        stack(h: .stretch, v: .stretch)
+        hit_test(policy: .passthrough)
+        if (fc::mcp_supported) {
+            McpSession(home: home, sheet: sheet,
+                       blocked: managing_entry || transfer.busy || demo.invalid_file() ||
+                           demo.modified() || demo.patch_failed() || demo.has_unsaved_edits(),
+                       edit: { (next) => edit(next); })
+        }
+        FeedPoll(refresh: {
+            auto& service = fc::feed::service();
+            if (!service.status().busy && service.status() == transfer) {
+                if (home.saved && !managing_entry && sheet.page == fc::GroupSheet::Page::closed &&
+                    !fc::home_proxy().protected_session())
+                    service.schedule(std::time(nullptr));
+                return;
+            }
+            const auto next = service.poll(home);
+            const auto state = service.status();
+            if (next) {
+                if (state.source < 0) browsing_local = false;
+                edit(*next);
+                if (!next->saved) feedback.io_error("preview.ini");
+                else if (state.skipped) feedback.warning("feed.partial", std::to_string(state.skipped));
+                else feedback.success(state.source < 0 ? "feed.added" : "feed.updated");
+            } else if (!state.busy && !state.error.empty()) {
+                if (state.error == "feed.cancelled") feedback.warning(state.error);
+                else feedback.error(state.error);
+            }
+            if (state != transfer) transfer = state;
+        })
+        SlidePage(page: .home) {
+            HomeDashboard(home: home, wide: wide, checks: checks, timeout_ms: timeout_ms,
+                          test: { (site) => test(site); },
+                          dialog: sheet.page != fc::GroupSheet::Page::closed,
+                          open: { (dest) => if (dest == Route::nodes) browsing_local = false; open(dest); },
+                          setup: { setup(); }, edit: { (next) => edit(next); }, sheet: { (next) => sheet = next; })
+        }
+        SlidePage(page: .nodes) {
+            NodesPage(home: home, directory: fc::NodeDirectory(home.catalog_revision, home.delay_revision), timeout_ms: timeout_ms,
+                      source: browsing_local ? fc::local_source : home.subscription,
+                      metrics: fc::NodeMetrics(wide, window.height(), tight(window)),
+                      manage: { (active) => managing_entry = active; },
+                      browse: { (local) => browsing_local = local; }, edit: { (next) => edit(next); },
+                      choose: { (id) => if (fc::home_proxy().allow_change(feedback)) edit(fc::select_endpoint(home, id)); })
+        }
+        if (sheet.page != fc::GroupSheet::Page::closed) {
+            provide(route_owner: fc::route_owner(demo, sheet.entry.id)) {
+                GroupModal(home: home, sheet: sheet,
+                           edit: { (next) => edit(next); }, change: { (next) => sheet = next; })
+            }
+        }
+      }
+    }
+}
+
+@View AppPages {
+    let demo: fc::ConfigDemo
+    @Event update_config: (fc::ConfigDemo) -> Void
+    let network: fc::NetworkSettings
+    @Event network_action: (NetworkAction) -> Void
+    let journal: fc::Logbook
+    @State log_generation: Int = 0
+    @State draft_changed: Bool = false
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Event clear_logs: () -> Void
+    @Event reload: () -> Bool
+    let wide: Float
+    let options: fc::WindowOptions
+    @Event update_window: (fc::WindowOptions) -> Void
+    let prefs: fc::Preferences
+    let active_renderer: fc::Renderer
+    @Event update_prefs: (fc::Preferences) -> Void
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .stretch, v: .stretch)
+        hit_test(policy: .passthrough)
+        ConfigRoute(wide: wide, demo: demo, draft_changed: { (dirty) => draft_changed = dirty; },
+                    change: { (next) => update_config(next); })
+        // A settings cleanup must also discard a paused page's frozen records.
+        for (version in std::array{log_generation}) key(version) {
+            LogRoute(book: journal, wide: wide, style: prefs.log_style, erase: { clear_logs(); },
+                     choose_style: { (style) => update_prefs(fc::set_log_style(prefs, style)); })
+        }
+        SlidePage(page: .preferences) {
+            PreferencesPage(wide: wide, network: network, prefs: prefs, active_renderer: active_renderer,
+                            unsaved: draft_changed || demo.has_unsaved_edits(), reload: {
+                                if (draft_changed || demo.has_unsaved_edits()) {
+                                    feedback.warning("sync.draft");
+                                    return false;
+                                }
+                                return reload();
+                            },
+                            network_action: { (action) => network_action(action); },
+                            clear_logs: { log_generation = log_generation + 1; clear_logs(); },
+                            options: options, update_window: { (next) => update_window(next); },
+                            change: { (next) => update_prefs(next); })
+        }
+        SlidePage(page: .about) { AboutPage(active_renderer: active_renderer) }
+    }
+}
+
+@View PageStack {
+    let ip: fc::IpSession
+    @Event change_ip: (fc::IpSession) -> Void
+    let network: fc::NetworkSettings
+    @Event network_action: (NetworkAction) -> Void
+    @Context motion: Bool = true
+    let page: Route
+    let wide: Float
+    let options: fc::WindowOptions
+    @Event update_window: (fc::WindowOptions) -> Void
+    let session: fc::DesktopPreview
+    let journal: fc::Logbook
+    let prefs: fc::Preferences
+    let active_renderer: fc::Renderer
+    let tick: Int
+    let usage: fc::Usage
+    @Event open: (Route) -> Void
+    @Event setup: () -> Void
+    let checks: fc::Checks
+    @Event test: (Int) -> Void
+    @Event clear_logs: () -> Void
+    @Event reload: () -> Bool
+    @Event reset: () -> Void
+    @Event update_home: (fc::Home) -> Void
+    @Event update_config: (fc::ConfigDemo) -> Void
+    @Event update_prefs: (fc::Preferences) -> Void
+    @State current: Route = .home
+    @State previous: Route = .home
+    @State extent: Float = 0
+    @State revision: Int = 0
+    provide(current: motion ? current : page,
+            previous: motion ? previous : page, distance: extent) {
+        node {
+            // Leave the bottom gutter inside the page clip for the cards' zoom and shadow.
+            layout(width: .fill, grow: 1, pad_bottom: tight(window) ? 13 : 22,
+                   on_resize: { (w, h) => extent = h + 14; })
+            stack(h: .stretch, v: .stretch)
+            clip(enabled: true)
+            // Reverse the same two pages immediately. A third destination waits for
+            // this pair to settle, and only the most recent request is retained.
+            node {
+                timer(enabled: page != current && (!motion || previous == current || page == previous),
+                      delay_ms: 0, on_timeout: {
+                          previous = motion ? current : page;
+                          current = page;
+                          revision = revision + 1;
+                      })
+            }
+            timer(enabled: current != previous, restart: revision, delay_ms: 295,
+                  on_timeout: { previous = current; })
+            HomeAndNodes(home: session.home, demo: session.config, wide: wide, timeout_ms: prefs.test_timeout_ms,
+                         checks: checks, test: { (site) => test(site); },
+                         open: { (dest) => open(dest); }, setup: { setup(); },
+                         edit: { (next) => update_home(next); })
+            TrafficRoute(tick: tick, usage: usage, ip: ip, home: session.home, protection: network.guard_status(), timeout_ms: prefs.test_timeout_ms,
+                         sizes: fc::TrafficMetrics(wide, window.height(), tight(window)),
+                         change_ip: { (next) => change_ip(next); }, reset: { reset(); })
+            AppPages(wide: wide, network: network, prefs: prefs, active_renderer: active_renderer,
+                     demo: session.config, update_config: { (next) => update_config(next); },
+                     network_action: { (action) => network_action(action); },
+                     journal: journal, reload: { return reload(); }, clear_logs: { clear_logs(); },
+                     options: options, update_window: { (next) => update_window(next); },
+                     update_prefs: { (next) => update_prefs(next); })
+        }
+    }
+}
+
+@View ShortcutEvents {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Event activate: (Int) -> Void
+    node {
+        timer(delay_ms: 0, on_timeout: {
+            fc::bind_shortcuts(::jmn::dsl_runtime::bind_view_callback(*this, [this](int id) { activate(id); }));
+            if (!fc::global_shortcut_conflict().empty()) feedback.warning("settings.shortcut.unavailable");
+        })
+    }
+}
+
+@View NetworkPoll {
+    @Context net: fc::NetworkSettings = fc::NetworkSettings{}
+    let want: Bool
+    @Event refresh: () -> Void
+    @State tick: Int = 0
+    node {
+        timer(enabled: net.busy || net.protection || net.blocked || net.uncertain || net.sharing ||
+                       net.cleanup_pending || net.tun || want, restart: tick,
+              delay_ms: net.busy ? 40 : 1000, on_timeout: {
+                  refresh();
+                  tick = tick + 1;
+              })
+    }
+}
+
+@View CoreUpdatePoll {
+    @Context proxy_state: fc::ProxyActivity = fc::ProxyActivity{}
+    let fast: Bool
+    @Event refresh: () -> Void
+    @State cycle: Int = 0
+    node {
+        timer(delay_ms: proxy_state.pending || proxy_state.checking ? 25 :
+                        proxy_state.prepare == fc::PreparePhase::preparing ? 50 : fast ? 150 : 2000,
+              restart: cycle, on_timeout: {
+            refresh();
+            cycle = cycle + 1;
+        })
+    }
+}
+
+// Stay mounted across navigation. Only a confirmed proxy change or preference
+// change needs a new request. JMN delivers the video frames independently.
+@View WindowSurface {
+    @Context daffy_background: Bool = false
+    @Context dark: Bool = true
+    let enabled: Bool
+    let proxy_on: Bool
+    @Event background_changed: (Bool) -> Void
+    @Content children
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .stretch, v: .stretch)
+        paint(color: daffy_background ? fc::rgb(dark ? 0x030D22 : 0xF4F8FF, dark ? .21f : .20f) : clear())
+        if (daffy_background) {
+            node {
+                layout(width: .fill, height: .fill)
+                stack(h: .stretch, v: .start)
+                hit_test(policy: .none)
+                node {
+                    layout(width: .fill, height: tight(window) ? 54 : 66)
+                    paint(color: fc::rgb(dark ? 0x081126 : 0xFCFDFF, .34f))
+                }
+            }
+        }
+        timer(delay_ms: 0, restart: enabled ? (proxy_on ? 2 : 1) : 0, on_timeout: {
+            if (auto* background = fc::desktop_background()) {
+                background->configure(enabled, proxy_on, fc::desktop_visible(),
+                    ::jmn::dsl_runtime::bind_view_callback(*this, [this](bool ready) { background_changed(ready); }));
+            }
+        })
+        children()
+    }
+}
+
+@View Dashboard {
+    @Context proxy_state: fc::ProxyActivity = fc::ProxyActivity{}
+    @Context kernel_update: fc::CoreView = fc::CoreView{}
+    @Event poll_core: () -> Void
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    let ip: fc::IpSession
+    @Event change_ip: (fc::IpSession) -> Void
+    @Context net: fc::NetworkSettings = fc::NetworkSettings{}
+    @Event network_action: (NetworkAction) -> Void
+    let options: fc::WindowOptions
+    @Event update_window: (fc::WindowOptions) -> Void
+    let journal: fc::Logbook
+    @Event started: () -> Void
+    @Event stats: (Bool, Bool) -> Void
+    @Event clear_logs: () -> Void
+    @Event reload: () -> Bool
+    let checks: fc::Checks
+    @Event test: (Int) -> Void
+    let prefs: fc::Preferences
+    let session: fc::DesktopPreview
+    @Event update_config: (fc::ConfigDemo) -> Void
+    @State active_renderer: fc::Renderer = fc::Renderer::unknown
+    @Event update_prefs: (fc::Preferences) -> Void
+    // Hidden windows defer view refreshes. The tray must read the application state directly.
+    @Event read_home: () -> fc::Home
+    @Event update_home: (fc::Home) -> Void
+    @State sidebar_reveal: Float = 1
+    @State tick: Int = 0
+    @State usage: fc::Usage = fc::current_usage(0)
+    @State page: Route = .home
+    @State setup_issue: fc::PreparePhase = fc::PreparePhase::ready
+    @State setup_visit: Int = 0
+    node {
+        layout(width: .fill, height: .fill)
+        linear(axis: .horizontal, cross: .stretch)
+        NetworkPoll(want: session.home.tun || (net.protection_supported && (session.home.system_proxy ||
+                    page == Route::preferences || proxy_state.prepare == fc::PreparePhase::ready)),
+                    refresh: { network_action(NetworkAction::refresh); })
+        CoreUpdatePoll(fast: kernel_update.busy || ip.busy() || page == Route::preferences ||
+                       page == Route::logs || setup_issue == fc::PreparePhase::missing_core, refresh: {
+            if (fc::finish_relaunch(feedback)) { window.request_close(); return; }
+            poll_core();
+        })
+        ShortcutEvents(activate: { (id) =>
+            if (id >= 0 && id <= 5) page = static_cast<Route>(id);
+            else if (id == 6 || id == 7) {
+                if (!fc::home_proxy().allow_change(feedback)) return;
+                if (setup_issue != fc::PreparePhase::ready || proxy_state.pending) return;
+                const auto current = read_home();
+                const bool disabling = id == 6 ? current.system_proxy : current.tun;
+                if (!disabling && proxy_state.prepare == fc::PreparePhase::preparing) return;
+                if (!disabling && (proxy_state.missing_core || proxy_state.prepare != fc::PreparePhase::ready)) {
+                    setup_issue = proxy_state.missing_core ? fc::PreparePhase::missing_core : proxy_state.prepare;
+                } else if (id == 6) update_home(fc::toggle_system(current));
+                else update_home(fc::toggle_tun(current));
+            }
+            else if (id == 8) {
+                auto next = options;
+                next.compact_sidebar = !next.compact_sidebar;
+                update_window(next);
+            }
+        })
+        // Bind after the host has installed the icon. JMN's callbacks expire on unmount.
+        node {
+            timer(delay_ms: 0, on_timeout: {
+                active_renderer = fc::using_renderer;
+                started();
+                if (!usage.saved) stats(false, false);
+                fc::bind_tray_home(
+                    ::jmn::dsl_runtime::bind_view_callback(*this, [this] { return read_home(); }),
+                    ::jmn::dsl_runtime::bind_view_callback(*this, [this](fc::Home next) { update_home(next); }),
+                    ::jmn::dsl_runtime::bind_view_callback(*this, [this] { poll_core(); }), feedback);
+            })
+        }
+        timer(delay_ms: 1000, restart: tick, on_timeout: {
+            // Catch up after the window has been hidden in the tray.
+            tick = fc::next_traffic_tick(tick);
+            const auto current_usage = fc::current_usage(tick);
+            if (current_usage.saved != usage.saved) stats(current_usage.saved, false);
+            usage = current_usage;
+            if (tick % 2 != 0) return;
+            if (!fc::home_proxy().protected_session()) {
+                const auto preview = fc::refresh_home(session.home);
+                if (preview != session.home) update_home(preview);
+            }
+            const auto next = fc::refresh_preferences(prefs, fc::load_preferences());
+            if (next != prefs) update_prefs(next);
+        })
+        Sidebar(reveal: sidebar_reveal, tick: tick, page: page, open: { (dest) =>
+            if (dest != page) page = dest;
+            else if (dest == Route::home || dest == Route::traffic) fc::collapse_active_detail();
+        })
+        Column(grow: 1, height: .fill) {
+            TitleBar(reveal: sidebar_reveal, page: page, proxy_on: session.home.system_proxy, prepare: proxy_state.prepare,
+                     setup: { setup_issue = proxy_state.prepare; },
+                     compact: options.compact_sidebar, toggle_sidebar: {
+                         auto next = options;
+                         next.compact_sidebar = !next.compact_sidebar;
+                         update_window(next);
+                     },
+                     resize_sidebar: { (value) => sidebar_reveal = value; },
+                     explain: { page = Route::about; })
+            PageStack(page: page, network: net, session: session, prefs: prefs, active_renderer: active_renderer,
+                      ip: ip, change_ip: { (next) => change_ip(next); },
+                      network_action: { (action) => network_action(action); },
+                      options: options, update_window: { (next) => update_window(next); },
+                      journal: journal, tick: tick, usage: usage, wide: home_width(window, sidebar_reveal),
+                      open: { (dest) => page = dest; },
+                      setup: { setup_issue = proxy_state.missing_core ? fc::PreparePhase::missing_core : proxy_state.prepare; },
+                      checks: checks, test: { (site) => test(site); }, reload: { return reload(); }, clear_logs: { clear_logs(); },
+                      reset: { usage = fc::reset_usage(tick); stats(usage.saved, true); },
+                      update_home: { (next) => update_home(next); },
+                      update_config: { (next) => update_config(next); },
+                      update_prefs: { (next) => update_prefs(next); })
+        }
+        if (setup_issue != fc::PreparePhase::ready) {
+            for (visit in std::array{setup_visit}) key(visit) {
+                StartupPrompt(issue: setup_issue, prefs: prefs, change: { (next) => update_prefs(next); },
+                              go: { (dest) => page = dest; },
+                              retry: {
+                                  const auto state = fc::home_proxy().activity();
+                                  if (!state.pending && state.prepare == fc::PreparePhase::failed) {
+                                      fc::home_proxy().begin_prepare();
+                                      poll_core();
+                                  }
+                              },
+                              retired: { setup_visit = setup_visit + 1; setup_issue = fc::PreparePhase::ready; })
+            }
+        }
+    }
+}
+
+func starting_size(preferred: Float, area: Int, dpi: Float) -> Float {
+    if (area <= 0 || dpi <= 0.0f) return preferred;
+    return std::min(preferred, std::floor(area / dpi) - 16.0f);
+}
+
+@Application(theme: theme_for(prefs.dark).with_body_size(14.f * type_scale(prefs.size))) DaffyLoong {
+    @State session: fc::DesktopPreview = fc::initial_session(fc::load_home(), fc::endpoints())
+    @State profile_sync: fc::ProfileSync = fc::ProfileSync{}
+    @State checks: fc::Checks = fc::Checks{}
+    @State feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @State journal: fc::Logbook = fc::make_desktop_logbook()
+    @State prefs: fc::Preferences = fc::initial_preferences()
+    @State background_ready: Bool = false
+    @State options: fc::WindowOptions = fc::WindowOptions{}
+    @State network: fc::NetworkSettings = fc::NetworkSettings{}
+    @State hotspot_stopping: Bool = false
+    @State guard_pending: Bool = false
+    @State engine_state: fc::DesktopCoreView = fc::desktop_core().view(fc::current_language())
+    @State proxy_state: fc::ProxyActivity = fc::ProxyActivity{}
+    @State packages: fc::CoreView = fc::CoreView{}
+    @State ip: fc::IpSession = fc::IpSession{}
+    Window(title: "daffy-loong", style: .borderless, resizable: true, always_on_top: options.pinned,
+           initial_width: starting_size(1100, screen.primary().work_area.width, screen.primary().dpi_scale),
+           initial_height: starting_size(760, screen.primary().work_area.height, screen.primary().dpi_scale),
+           min_width: 832, min_height: 586,
+           max_width: 1440, max_height: 960,
+           on_close_requested: { (close) =>
+               if (fc::preparing_relaunch() || (!fc::restarting() && prefs.close_to_tray && fc::minimize_to_tray())) close.cancel();
+           },
+           background: canvas_bg(prefs.dark)) {
+        provide(profile_sync: profile_sync, feedback: feedback, lang: prefs.lang, dark: prefs.dark, font_scale: type_scale(prefs.size), motion: prefs.animations,
+                net: network, kernel_update: packages, engine: engine_state, proxy_state: proxy_state,
+                daffy_background: prefs.daffy_loong && background_ready) {
+          WindowSurface(enabled: prefs.daffy_loong, proxy_on: session.home.system_proxy,
+                        background_changed: { (ready) => background_ready = ready; }) {
+            if (checks.route.has_value()) {
+                ServicePoll(busy: checks.busy(), refresh: {
+                    const auto current = fc::home_proxy().service_route(session.home, fc::endpoints());
+                    if (checks.stale(current)) { checks = checks.clear(); return; }
+                    if (!checks.busy()) return;
+                    const auto next = checks.tick(current);
+                    auto logs = journal;
+                    fc::log_checks(logs, session.home, checks, next);
+                    fc::report_checks(feedback, session.home, checks, next);
+                    journal = std::move(logs);
+                    checks = next;
+                })
+            }
+            Dashboard(options: options, update_window: { (next) =>
+                          if (options.pinned != next.pinned) feedback.success(next.pinned ? "notice.pinned" : "notice.unpinned");
+                          options = next;
+                      },
+                      poll_core: {
+                          auto incoming = fc::desktop_core().logs().take();
+                          if (!incoming.empty()) {
+                              auto logs = journal;
+                              if (fc::append_core_logs(logs, std::move(incoming))) journal = std::move(logs);
+                          }
+                          const auto next = fc::desktop_updates().view();
+                          if (!next.busy && next.revision != packages.revision && !next.completion_key.empty()) {
+                              if (next.error) feedback.error("notice.update_failed");
+                              else if (next.completion_key == "notice.update_cancel") feedback.warning(next.completion_key);
+                              else feedback.success(next.completion_key);
+                          }
+                          if (next != packages) packages = next;
+                          if (profile_sync.home_pending()) {
+                              auto updated = session;
+                              if (profile_sync.poll_home(updated, feedback)) session = std::move(updated);
+                          }
+                          const bool owned = proxy_state.pending || session.home.system_proxy ||
+                              proxy_state.prepare != fc::PreparePhase::ready;
+                          fc::home_proxy().poll(session, fc::endpoints(), feedback);
+                          fc::mcp_background(session.home);
+                          const auto loss = fc::poll_disconnect_hook(session.home);
+                          if (loss.reason) {
+                              auto logs = journal;
+                              logs.note(fc::LogLevel::warning, "代理", loss.reason);
+                              if (!loss.launched) {
+                                  logs.note(fc::LogLevel::warning, "设置", "event.loss_hook");
+                                  feedback.warning("event.loss_hook");
+                              }
+                              journal = std::move(logs);
+                          }
+                          if (proxy_state != fc::home_proxy().activity()) proxy_state = fc::home_proxy().activity();
+                          const auto actual_tun = fc::home_proxy().take_tun_result();
+                          if (actual_tun && *actual_tun != session.home.tun) {
+                              auto corrected = session;
+                              corrected.home = fc::toggle_tun(corrected.home);
+                              if (!corrected.home.saved) feedback.io_error("preview.ini");
+                              session = std::move(corrected);
+                          }
+                          if (fc::home_proxy().active() != session.home.system_proxy) {
+                              auto updated = session;
+                              updated.home.system_proxy = fc::home_proxy().active();
+                              auto logs = journal;
+                              fc::log_home(logs, session.home, updated.home);
+                              if (!fc::update_proxy_hooks(updated.home.system_proxy)) {
+                                  logs.note(fc::LogLevel::warning, "设置", "event.proxy_hook");
+                                  feedback.warning("event.proxy_hook");
+                              }
+                              journal = std::move(logs);
+                              session = std::move(updated);
+                          }
+                          const auto state = fc::desktop_core().view(prefs.lang);
+                          if (checks.route && checks.stale(fc::home_proxy().service_route(session.home, fc::endpoints())))
+                              checks = checks.clear();
+                          if (!owned && !state.busy && state.error && !engine_state.error)
+                              feedback.error("notice.core_failed");
+                          else if (!owned && !state.busy && !state.error && state.running != engine_state.running)
+                              feedback.success(state.running ? "notice.core_started" : "notice.core_stopped");
+                          if (!state.busy && !fc::home_proxy().activity().pending && !profile_sync.home_pending()) {
+                              auto reading = ip;
+                              reading.update(session.home, fc::desktop_core(), prefs.test_timeout_ms);
+                              reading.poll(feedback);
+                              if (reading != ip) ip = std::move(reading);
+                          }
+                          if (state != engine_state) engine_state = state;
+                      },
+                      ip: ip, change_ip: { (next) => ip = next; },
+                      network_action: { (action) =>
+                          const bool refresh = action == NetworkAction::refresh;
+                          const bool hotspot = action == NetworkAction::hotspot;
+                          const bool guard = !refresh && !hotspot;
+                          if (!refresh && network.busy) { feedback.warning("notice.busy"); return; }
+                          if (hotspot && !network.hotspot_supported) return;
+                          if (guard && !network.protection_supported) return;
+                          if (hotspot && !network.sharing && !network.cleanup_pending &&
+                              !fc::home_proxy().allow_change(feedback)) return;
+                          if (guard && action != NetworkAction::repair_dns) {
+                              const auto activity = fc::home_proxy().activity();
+                              if (activity.checking || activity.pending || profile_sync.home_pending()) {
+                                  feedback.warning("settings.guard.busy");
+                                  return;
+                              }
+                          }
+                          auto state = network;
+                          if (refresh) state.poll(false, session.home.tun);
+                          else if (hotspot) {
+                              state.toggle_hotspot();
+                              if (state.busy) hotspot_stopping = network.sharing || network.cleanup_pending;
+                          } else if (action == NetworkAction::repair_lock) {
+                              state.repair_network();
+                              if (state.busy) fc::home_proxy().repairing_lock();
+                          }
+                          else if (action == NetworkAction::repair_dns) state.repair_dns();
+                          else if (action == NetworkAction::disable_guard) {
+                              if (!network.protection && !network.blocked) return;
+                              state.set_protection(false, network.active_mode);
+                          } else if (action == NetworkAction::enable_smart || action == NetworkAction::enable_strict) {
+                              const auto mode = action == NetworkAction::enable_strict ?
+                                  fc::ProtectionMode::strict : fc::ProtectionMode::smart;
+                              if (state.protection || state.blocked || state.uncertain || proxy_state.pending ||
+                                  prefs.protection_mode != mode) {
+                                  feedback.warning("settings.guard.changed");
+                                  return;
+                              }
+                              if (!state.tun && !fc::home_proxy().active()) {
+                                  feedback.warning("settings.guard.needTun");
+                                  return;
+                              }
+                              state.set_protection(true, mode);
+                          }
+                          const bool changed = !state.busy && (state.sharing != network.sharing ||
+                              state.cleanup_pending != network.cleanup_pending);
+                          const bool interrupted = changed && network.sharing && !state.sharing &&
+                              !hotspot_stopping && session.home.tun && !proxy_state.pending;
+                          const bool completed = !state.busy && (guard || guard_pending);
+                          const bool warning = !state.busy && !state.issue_key.empty() &&
+                              (completed || hotspot || state.issue_key != network.issue_key || changed);
+                          const bool success = completed && !state.success_key.empty() && !warning;
+                          const bool lost = !state.busy && !completed && network.protection && !state.protection;
+                          const bool blocked = !state.busy && state.blocked && !network.blocked;
+                          if (changed || warning || success || lost || blocked) {
+                              auto logs = journal;
+                              if (changed && state.hotspot_supported && !warning && !state.cleanup_pending && !interrupted) {
+                                  const auto key = state.sharing ? "event.hotspot_on" : "event.hotspot_off";
+                                  feedback.success(key);
+                                  logs.note(fc::LogLevel::info, "代理", key);
+                              }
+                              if (success) {
+                                  feedback.success(state.success_key);
+                                  logs.note(fc::LogLevel::info, "设置", state.success_key);
+                              }
+                              if (warning || (changed && state.cleanup_pending) || interrupted || lost || blocked) {
+                                  const std::string key = warning ? state.issue_key :
+                                      changed && state.cleanup_pending ? "settings.hotspot.cleanup" :
+                                      blocked ? "settings.guard.blocked" : lost ? "settings.guard.interrupted" :
+                                      "event.hotspot_interrupted";
+                                  feedback.warning(key);
+                                  logs.note(fc::LogLevel::warning, "代理", key);
+                              }
+                              journal = std::move(logs);
+                          }
+                          if (guard) guard_pending = state.busy;
+                          else if (!state.busy) guard_pending = false;
+                          if (!state.busy) hotspot_stopping = false;
+                          network = std::move(state);
+                      },
+                      journal: journal, started: {
+                          fc::home_proxy().recover(feedback);
+                          fc::home_proxy().begin_prepare();
+                          fc::home_proxy().poll(session, fc::endpoints(), feedback);
+                          proxy_state = fc::home_proxy().activity();
+                          auto reading = ip;
+                          reading.update(session.home, fc::desktop_core(), prefs.test_timeout_ms);
+                          ip = std::move(reading);
+                          fc::configure_lan_notices(session.config.profile(), prefs);
+                          auto state = network;
+                          state.poll(false, session.home.tun);
+                          network = std::move(state);
+                          auto logs = journal;
+                          fc::log_start(logs, session, prefs);
+                          if (!fc::start_desktop_hooks(fc::home_proxy().active())) {
+                              logs.note(fc::LogLevel::warning, "设置", "event.start_hook");
+                              feedback.warning("event.start_hook");
+                          }
+                          if (!session.home.saved) feedback.io_error("preview.ini");
+                          else if (!prefs.saved) feedback.io_error("ui.ini");
+                          journal = std::move(logs);
+                      },
+                      reload: {
+                          if (!fc::home_proxy().allow_change(feedback)) return false;
+                          if (fc::home_proxy().activity().pending || fc::desktop_core().view(prefs.lang).busy) {
+                              feedback.warning("notice.busy");
+                              return false;
+                          }
+                          const bool changed = fc::profile_changed(session.config);
+                          const auto fresh = fc::reload_runtime_settings();
+                          if (!fresh) {
+                              feedback.error("maintenance.reloadError");
+                              return false;
+                          }
+                          fc::apply_language(fresh->prefs.lang);
+                          auto updated = session;
+                          auto restored = fresh->home;
+                          restored.system_proxy = fc::home_proxy().active();
+                          restored.yaml_target = session.home.yaml_target;
+                          updated.update_home(restored, fc::endpoints());
+                          const bool applying = profile_sync.change_home(session, updated, feedback);
+                          proxy_state = fc::home_proxy().activity();
+                          fc::configure_lan_notices(updated.config.profile(), fresh->prefs);
+                          fc::reload_desktop_hooks(updated.home.system_proxy);
+                          fc::desktop_updates().configure(fresh->prefs.core_auto_update);
+                          fc::app_updates().configure(fresh->prefs.auto_update);
+                          auto state = network;
+                          state.poll(false, updated.home.tun);
+                          network = std::move(state);
+                          auto reading = ip;
+                          if (!applying) reading.update(updated.home, fc::desktop_core(), fresh->prefs.test_timeout_ms);
+                          if (checks.route && checks.stale(fc::home_proxy().service_route(updated.home, fc::endpoints())))
+                              checks = checks.clear();
+                          ip = std::move(reading);
+                          session = std::move(updated);
+                          prefs = fresh->prefs;
+                          if (!applying && changed) profile_sync.request();
+                          if (!fc::global_shortcut_conflict().empty()) feedback.warning("settings.shortcut.unavailable");
+                          else if (!applying && !changed) feedback.success("settings.reload.done");
+                          return true;
+                      },
+                      clear_logs: {
+                          fc::desktop_core().logs().clear();
+                          auto logs = journal;
+                          logs.rows.clear();
+                          journal = std::move(logs);
+                          feedback.success("notice.logs_cleared");
+                      },
+                      stats: { (saved, reset) =>
+                          auto logs = journal;
+                          fc::log_stats(logs, saved, reset);
+                          if (!saved) feedback.error(reset ? "event.reset_fail" : "event.stats_fail");
+                          else if (reset) feedback.success("event.reset");
+                          journal = std::move(logs);
+                      },
+                      checks: checks, test: { (site) =>
+                          const auto current = fc::home_proxy().service_route(session.home, fc::endpoints());
+                          checks = checks.start(site, prefs.test_timeout_ms, current, fc::submit_speed);
+                      },
+                      prefs: prefs, update_prefs: { (next) =>
+                          fc::apply_language(next.lang);
+                          fc::desktop_updates().configure(next.saved && next.core_auto_update);
+                          fc::app_updates().configure(next.saved && next.auto_update);
+                          packages = fc::desktop_updates().view();
+                          engine_state = fc::desktop_core().view(next.lang);
+                          fc::configure_lan_notices(session.config.profile(), next);
+                          auto logs = journal;
+                          fc::log_prefs(logs, prefs, next);
+                          fc::report_preferences(feedback, prefs, next);
+                          journal = std::move(logs);
+                          prefs = next;
+                      },
+                      session: session, read_home: { return session.home; },
+                      update_home: { (next) =>
+                          auto updated = session;
+                          updated.update_home(next, fc::endpoints());
+                          const bool handled = profile_sync.change_home(session, updated, feedback);
+                          if (!proxy_state.pending && proxy_state.prepare == fc::PreparePhase::missing_route)
+                              fc::home_proxy().poll(updated, fc::endpoints(), feedback);
+                          proxy_state = fc::home_proxy().activity();
+                          auto reading = ip;
+                          if (!fc::home_proxy().activity().pending)
+                              reading.update(updated.home, fc::desktop_core(), prefs.test_timeout_ms);
+                          ip = std::move(reading);
+                          if (updated.home.tun != session.home.tun) {
+                              auto state = network;
+                              state.poll(false, updated.home.tun);
+                              network = std::move(state);
+                          }
+                          auto logs = journal;
+                          fc::log_home(logs, session.home, updated.home);
+                          if (!fc::update_proxy_hooks(fc::home_proxy().active())) {
+                              logs.note(fc::LogLevel::warning, "设置", "event.proxy_hook");
+                              feedback.warning("event.proxy_hook");
+                          } else if (!handled) fc::report_home(feedback, session.home, updated.home);
+                          if (checks.route && checks.stale(fc::home_proxy().service_route(updated.home, fc::endpoints())))
+                              checks = checks.clear();
+                          journal = std::move(logs);
+                          session = std::move(updated);
+                      },
+                      update_config: { (next) =>
+                          if (!next.modified() && !next.invalid_file() && !next.patch_failed())
+                              fc::configure_lan_notices(next.profile(), prefs);
+                          auto logs = journal;
+                          fc::log_config(logs, session.config, next);
+                          journal = std::move(logs);
+                          auto updated = session;
+                          updated.config = next;
+                          profile_sync.publish(updated, feedback);
+                          if (checks.route && checks.stale(fc::home_proxy().service_route(updated.home, fc::endpoints())))
+                              checks = checks.clear();
+                          // Resume a blocked startup as soon as the user saves or selects a profile.
+                          if (!next.modified() && !proxy_state.pending && proxy_state.prepare != fc::PreparePhase::ready &&
+                              proxy_state.prepare != fc::PreparePhase::preparing) {
+                              fc::home_proxy().poll(updated, fc::endpoints(), feedback);
+                              proxy_state = fc::home_proxy().activity();
+                          }
+                          session = std::move(updated);
+                      })
+          }
+        }
+    }
+}

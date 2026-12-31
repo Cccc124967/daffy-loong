@@ -1,0 +1,20 @@
+{
+  "mac.motion": "Motion",
+  "mac.scope": "Local proxy testing",
+  "mac.local": "Loopback only · System proxy unchanged",
+  "mac.core": "Core controls",
+  "mac.stats": "Current session",
+  "mac.controller": "Controller",
+  "mac.up": "Upload",
+  "mac.down": "Download",
+  "mac.connections": "Active connections",
+  "mac.reload": "Reload",
+  "mac.test": "Test two hops",
+  "mac.failed": "Action failed. Check the lab core and local ports.",
+  "mac.passed": "Two-hop test passed. Original configuration restored.",
+  "mac.reloaded": "Configuration reloaded and verified.",
+  "mac.testing": "Testing a local chain and checking that a broken relay blocks traffic…",
+  "mac.working": "Working…",
+  "mac.hint": "Tests use local services only. No subscriptions or Internet requests.",
+  "mac.unavailable": "Unable to verify the core. Check the local lab setup."
+}

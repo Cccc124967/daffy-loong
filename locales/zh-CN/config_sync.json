@@ -1,0 +1,11 @@
+{
+  "sync.update": "更新配置",
+  "sync.busy": "更新中…",
+  "sync.tip": "当前 YAML 已在外部修改。点击读取最新文件，内核运行中会先预检再应用。",
+  "sync.invalid": "配置读取或解析失败，已保留原配置",
+  "sync.draft": "请先保存或撤销当前配置的草稿",
+  "sync.changed_again": "文件再次变更，请重试",
+  "sync.loaded": "已更新配置，内核未运行",
+  "sync.applied": "新配置已生效",
+  "sync.save": "保存并应用"
+}

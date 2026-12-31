@@ -1,0 +1,238 @@
+import "std"
+import "base.jmn"
+import "routes.jmn"
+import "config_basics.jmn"
+import "config_header.jmn"
+import "config_lists.jmn"
+import "config_rules.jmn"
+import "config_dns.jmn"
+import "config_output.jmn"
+import cpp "config_demo.h"
+import cpp "yaml_apply.h"
+import cpp "profile_sync.h"
+import cpp "lan_table.h"
+
+@View ConfigOverview {
+    let demo: fc::ConfigDemo
+    let sizes: fc::ConfigLayout
+    @Event change: (fc::mihomo::Profile) -> Void
+    Row(width: .fill, height: .fill, gap: sizes.gap) {
+        ConfigBasics(profile: demo.profile(), sizes: sizes, change: { (p) => change(p); })
+        ConfigPreview(yaml: demo.yaml, sizes: sizes)
+    }
+}
+
+@View ConfigContent {
+    let demo: fc::ConfigDemo
+    let sizes: fc::ConfigLayout
+    let active: Int
+    @Event change: (fc::mihomo::Profile) -> Void
+    @Event edit_yaml: () -> Void
+    if (demo.text_only(active)) {
+        Pane(width: .fill, height: .fill, grow: 0, inner: sizes.pad) {
+            YamlSection(source: demo.section_text(active), edit: { edit_yaml(); })
+        }
+    } else if (active == 0) {
+        ConfigOverview(demo: demo, sizes: sizes, change: { (p) => change(p); })
+    } else {
+        Pane(width: .fill, height: .fill, grow: 0, inner: sizes.pad) {
+            if (active == 1) {
+                ConfigDns(profile: demo.profile(), wide: sizes.content, change: { (p) => change(p); })
+            } else if (active <= 3) {
+                ConfigLists(profile: demo.profile(), active: active, wide: sizes.content, change: { (p) => change(p); })
+            } else {
+                ConfigRules(profile: demo.profile(), sizes: sizes, change: { (p) => change(p); })
+            }
+        }
+    }
+}
+
+@View ConfigReveal {
+    @Context motion: Bool = true
+    @State appeared: Bool = false
+    @Content children
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .stretch, v: .stretch)
+        timer(enabled: motion && !appeared, delay_ms: 0, on_timeout: { appeared = true; })
+        transform(translate_x: motion && !appeared ? 12.f : 0.f)
+        layer(opacity: motion && !appeared ? 0.f : 1.f)
+        transition(enabled: motion, translate_x: TweenSpec::ease_out(.21), opacity: TweenSpec::ease_out(.16))
+        children()
+    }
+}
+
+@View ConfigUnreadable {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let sizes: fc::ConfigLayout
+    Pane(width: .fill, height: .fill, grow: 0, inner: sizes.pad) {
+        Spacer()
+        SectionTitle(title: fc::tr(lang, "yaml.unreadable"), glyph: fc::Glyph::file)
+        Spacer(height: 12, grow: 0)
+        node {
+            layout(width: .fill)
+            text(content: fc::tr(lang, "yaml.unreadable_hint"), size: 14 * font_scale,
+                 wrap: .word, color: sub(dark))
+        }
+        Spacer()
+    }
+}
+
+// Keep one draft per plan even when SlidePage retires the editor. Finish
+// pending core handovers here too, irrespective of the visible page.
+@View ConfigPage {
+    @Context profile_sync: fc::ProfileSync = fc::ProfileSync{}
+    @Context engine: fc::DesktopCoreView = fc::DesktopCoreView{}
+    @Context current: Route = .home
+    @State live_lan: fc::LanListener = fc::LanListener{}
+    @State lan_paused: Bool = false
+    @State watch_tick: Int = 0
+    @Event draft_changed: (Bool) -> Void
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    let sizes: fc::ConfigLayout
+    let demo: fc::ConfigDemo
+    @Event change: (fc::ConfigDemo) -> Void
+    @State active: Int = 0
+    @State preview: Bool = false
+    @State drafts: fc::YamlDrafts = fc::YamlDrafts{}
+    @State poll: Int = 0
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .stretch, v: .stretch)
+        timer(enabled: drafts.busy(), restart: poll, delay_ms: 80, on_timeout: {
+            auto local = drafts;
+            auto next = demo;
+            if (profile_sync.poll(local, next, lang, feedback)) change(next);
+            draft_changed(local.has_changes());
+            drafts = std::move(local);
+            poll = (poll + 1) % 100000;
+        })
+        node {
+            timer(restart: watch_tick, delay_ms: 260, on_timeout: {
+                // The selected profile can be an unapplied draft. Read the
+                // same verified listener as the tray, only on this page.
+                const auto listening = current == Route::config ?
+                    fc::desktop_core().lan_listener().value_or(fc::LanListener{}) : fc::LanListener{};
+                if (live_lan != listening) live_lan = listening;
+                const bool paused = current == Route::config && demo.profile().allow_lan && !listening.port &&
+                                    fc::desktop_core().snapshot().protection;
+                if (lan_paused != paused) lan_paused = paused;
+                if (profile_sync.scan(demo, drafts.busy())) {
+                    auto local = drafts;
+                    auto next = demo;
+                    if (profile_sync.reload(local, next, lang, feedback)) change(next);
+                    draft_changed(local.has_changes());
+                    drafts = std::move(local);
+                }
+                watch_tick = (watch_tick + 1) % 100000;
+            })
+        }
+        SlidePage(page: .config) {
+          provide(lan_runtime: live_lan, lan_paused: lan_paused) {
+            Column(width: .fill, height: .fill, gap: sizes.gap) {
+                ConfigHeader(demo: demo, sizes: sizes, active: preview ? -1 : active,
+                             busy: drafts.busy(), save: {
+                                 if (drafts.busy() || !fc::home_proxy().allow_change(feedback)) return;
+                                 auto local = drafts;
+                                 auto next = demo;
+                                 if (profile_sync.edit(local, next, lang, engine.running, true, feedback)) change(next);
+                                 else if (!local.busy()) preview = true;
+                                 draft_changed(local.has_changes());
+                                 drafts = std::move(local);
+                             },
+                             change: { (d) =>
+                                 if (drafts.busy()) return;
+                                 if (d.names.size() > demo.names.size()) feedback.success("notice.profile_created");
+                                 else if (d.names.size() < demo.names.size()) {
+                                     auto local = drafts;
+                                     fc::erase_profile_row(local.entries, demo.selected);
+                                     draft_changed(local.has_changes());
+                                     drafts = std::move(local);
+                                     feedback.success("config.profile.deleted");
+                                 } else if (d.names != demo.names) feedback.success("config.profile.renamed");
+                                 else if (!fc::remember_profile(d)) feedback.warning("config.profile.selection_error");
+                                 else if (d.invalid_file()) feedback.warning("yaml.read_error");
+                                 else if (d.selected != demo.selected) feedback.success("notice.profile_selected");
+                                 change(d);
+                             },
+                             choose: { (i) => if (!drafts.busy()) { preview = false; active = i; } },
+                             toggle: { if (!drafts.busy()) preview = !preview; })
+                node {
+                    layout(width: .fill, grow: 1)
+                    stack(h: .stretch, v: .stretch)
+                    for (id in std::array{demo.selected * (fc::config_tab_count + 1) + (preview ? fc::config_tab_count : active)}) key(std::to_string(demo.names.size()) + "/" + std::to_string(id)) {
+                        ConfigReveal {
+                            if (demo.invalid_file() && !demo.can_repair()) {
+                                ConfigUnreadable(sizes: sizes)
+                            } else if (preview || demo.can_repair()) {
+                                YamlFull(demo: demo, sizes: sizes, draft: drafts.get(demo), busy: drafts.busy(),
+                                    edit: { (draft) =>
+                                        auto local = drafts;
+                                        local.set(demo.selected, std::move(draft));
+                                        draft_changed(local.has_changes());
+                                        drafts = std::move(local);
+                                    },
+                                    apply: { (running) =>
+                                        auto local = drafts;
+                                        auto next = demo;
+                                        if (profile_sync.edit(local, next, lang, running, false, feedback)) change(next);
+                                        draft_changed(local.has_changes());
+                                        drafts = std::move(local);
+                                    },
+                                    save_local: {
+                                        if (!fc::home_proxy().allow_change(feedback)) return;
+                                        auto local = drafts;
+                                        auto next = demo;
+                                        if (fc::yaml_save_local(local, next, lang, feedback, true)) change(next);
+                                        draft_changed(local.has_changes());
+                                        drafts = std::move(local);
+                                    },
+                                    load: {
+                                        auto local = drafts;
+                                        fc::yaml_from_core(local, demo, lang, fc::desktop_core(), feedback);
+                                        draft_changed(local.has_changes());
+                                        drafts = std::move(local);
+                                    })
+                            } else {
+                                ConfigContent(demo: demo, active: active, sizes: sizes,
+                                    edit_yaml: {
+                                        if (drafts.busy()) return;
+                                        if (!drafts.get(demo).editing) {
+                                            auto local = drafts;
+                                            local.set(demo.selected, fc::YamlDraft::begin(demo));
+                                            draft_changed(local.has_changes());
+                                            drafts = std::move(local);
+                                        }
+                                        preview = true;
+                                    },
+                                    change: { (p) =>
+                                        if (demo.invalid_file()) { feedback.warning("yaml.read_error"); return; }
+                                        auto next = demo;
+                                        next.update(p);
+                                        if (next.patch_failed()) feedback.error("yaml.patch_failed");
+                                        else if (next.profile().allow_lan != demo.profile().allow_lan)
+                                            feedback.warning(engine.running ? "notice.lan_draft" : "notice.lan_save");
+                                        else if (next.profile() != demo.profile()) feedback.warning("notice.config_changed");
+                                        change(next);
+                                    })
+                            }
+                        }
+                    }
+                }
+            }
+          }
+        }
+    }
+}
+
+@View ConfigRoute {
+    @Event draft_changed: (Bool) -> Void
+    let wide: Float
+    let demo: fc::ConfigDemo
+    @Event change: (fc::ConfigDemo) -> Void
+    ConfigPage(draft_changed: { (dirty) => draft_changed(dirty); }, sizes: fc::ConfigLayout(wide, window.height()),
+               demo: demo, change: { (d) => change(d); })
+}

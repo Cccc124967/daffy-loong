@@ -1,0 +1,210 @@
+import "std"
+import "base.jmn"
+import cpp "yaml_highlight.h"
+import cpp "<dsl/runtime/multiline_measure.h>"
+import cpp "<dsl/runtime/single_line_measure.h>"
+
+@View YamlSurface {
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let geometry: ::saya::jmn::MultilineGeometry
+    let offset: ::saya::PointF
+    let viewport: ScrollMetrics
+    let portion: fc::yaml_editor::Portion
+    let show_selection: Bool
+    let show_caret: Bool
+    let restart: std::uint64_t
+    @Event scrolled: (ScrollMetrics) -> Void
+    ScrollView(height: .fill, allow_x: true, chain: false, show_bars: true,
+               offset_x: offset.x, offset_y: offset.y, on_metrics: { (m) => scrolled(m); }) {
+        node {
+            layout(width: std::max(viewport.viewport_width, geometry.content_width + 18.f),
+                   height: std::max(viewport.viewport_height, geometry.content_height + 12.f), pad_left: 2)
+            stack(h: .start, v: .start)
+            if (show_selection) {
+                for (band in geometry.selection_rects) key(band.line) {
+                    node {
+                        layout(width: band.rect.width, height: band.rect.height)
+                        transform(translate_x: band.rect.x, translate_y: band.rect.y)
+                        paint(color: fc::rgb(0x5494FF, .24f), radius: 2)
+                    }
+                }
+            }
+            node {
+                layout(width: .fill)
+                transform(translate_y: portion.top)
+                rich_text(spans: portion.spans, size: 14.f * font_scale, color: ink(dark), wrap: .none)
+            }
+            if (show_caret) {
+                node {
+                    layout(width: 2, height: geometry.caret_rect.height)
+                    transform(translate_x: geometry.caret_rect.x, translate_y: geometry.caret_rect.y)
+                    blink(interval_ms: 500, restart: restart)
+                    paint(color: blue(dark), radius: 1)
+                }
+            }
+        }
+    }
+}
+
+@View YamlEditMenu {
+    @Context lang: fc::Language = fc::Language::zh
+    let x: Float
+    let y: Float
+    let editing: Bool
+    let selected: Bool
+    let nonempty: Bool
+    let paste: Bool
+    @Event dismiss: () -> Void
+    @Event apply: (TextEditCommand) -> Void
+    Menu(anchor_x: x, anchor_y: y, on_dismiss: { dismiss(); }) {
+        if (editing) {
+            MenuItem(label: fc::tr(lang, "yaml.cut"), enabled: selected, on_click: { apply(TextEditCommand::Cut); })
+        }
+        MenuItem(label: fc::tr(lang, "yaml.copy"), enabled: selected, on_click: { apply(TextEditCommand::Copy); })
+        if (editing) {
+            MenuItem(label: fc::tr(lang, "yaml.paste"), enabled: paste, on_click: { apply(TextEditCommand::Paste); })
+        }
+        MenuSeparator()
+        MenuItem(label: fc::tr(lang, "yaml.select_all"), enabled: nonempty, on_click: { apply(TextEditCommand::SelectAll); })
+    }
+}
+
+// Keep the SDK's text layout, IME, selection, native commands and scrolling.
+// One surface serves both modes; switching modes doesn't replace the document.
+@View YamlEditor {
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    @Context font_scale: Float = 1
+    @Context motion: Bool = true
+    let value: String
+    let editing: Bool
+    @Event change: (String) -> Void
+    @State edit: TextEditState
+    @State syncer: ::jmn::dsl_runtime::SingleLineMeasurements
+    @State rows: ::jmn::dsl_runtime::MultilineMeasurements
+    @State viewport: ScrollMetrics
+    @State focused: Bool = false
+    @State activity: std::uint64_t = 0
+    @State dragging: Bool = false
+    @State x: Float = 0
+    @State y: Float = 0
+    @State drag_tick: Int = 0
+    @State menu: Bool = false
+    @State menu_x: Float = 0
+    @State menu_y: Float = 0
+    @State can_paste: Bool = false
+
+    node {
+        layout(width: .fill, grow: 1, height: 0, pad_left: 10.f, pad_right: 12.f, pad_y: 9.f)
+        stack(h: .stretch, v: .stretch)
+        hit_test(policy: .opaque)
+        cursor(style: .ibeam)
+        paint(color: glass_fill(dark, daffy_background && !editing, tone(dark, 0x111927, 0xF5F8FD)), radius: 9)
+        border(color: editing ? blue(dark) : glass_edge(dark, daffy_background, line_color(dark)),
+               width: editing && focused ? 1.5f : 1.f, radius: 9)
+        transition(enabled: motion, border_color: TweenSpec::ease_out(.16))
+        focus(secondary_click: true, on_state: { (active, visible) =>
+            focused = active;
+            if (!active) {
+                dragging = false;
+                edit.cancel_preedit();
+                edit.break_undo_group();
+            }
+        })
+        pointer(on_event: { (p) =>
+            if (p.phase == PointerPhase::Cancel || p.phase == PointerPhase::Up) {
+                dragging = false;
+                return;
+            }
+            const bool right = p.phase == PointerPhase::Down && p.button == PointerButton::Right;
+            const bool left = p.phase == PointerPhase::Down && p.button == PointerButton::Left;
+            if (!left && !right && !(dragging && p.phase == PointerPhase::Move)) return;
+            edit.sync_value(value);
+            x = p.local_position.x - 12.f;
+            y = p.local_position.y - 9.f;
+            const auto hit = rows.layout(edit, window, 14.f * font_scale, 0.f).multiline_index_at(x + viewport.x, y + viewport.y);
+            rows.reset_column();
+            dragging = false;
+            if (right) {
+                if (!edit.has_selection() || hit.index < edit.selection_start() || hit.index >= edit.selection_end())
+                    rows.place(edit, hit, false);
+                menu_x = p.position.x;
+                menu_y = p.position.y;
+                can_paste = editing && !window.clipboard_text().empty();
+                menu = true;
+            } else if (left && p.click_count >= 3) edit.select_all();
+            else if (left && p.click_count == 2) edit.select_word_at(hit.index);
+            else {
+                rows.place(edit, hit, !left || any(p.modifiers, PointerModifiers::Shift));
+                dragging = true;
+            }
+            ++activity;
+        })
+        timer(enabled: dragging && ((y < 0 && viewport.y > 0) || (y > viewport.viewport_height && viewport.y < viewport.max_y) ||
+                                  (x < 0 && viewport.x > 0) || (x > viewport.viewport_width && viewport.x < viewport.max_x)),
+              delay_ms: 35, restart: drag_tick, on_timeout: {
+            const auto& layout = rows.layout(edit, window, 14.f * font_scale, 0.f);
+            rows.place(edit, layout.multiline_index_at(x + viewport.x, y + viewport.y), true);
+            drag_tick = (drag_tick + 1) % 1000000;
+        })
+        keyboard(text_input: editing, ime_enabled: editing,
+                 ime_caret: local_rect(12.f + rows.view(syncer.sync(edit, value, 0, 0, true), window, 14.f * font_scale, 0.f, viewport, "").caret_rect.x - viewport.x,
+                                       9.f + rows.view(syncer.sync(edit, value, 0, 0, true), window, 14.f * font_scale, 0.f, viewport, "").caret_rect.y - viewport.y,
+                                       2.f, window.default_line_height(14.f * font_scale)),
+                 on_key: { (key) =>
+            if (!key.pressed || edit.composing()) return false;
+            edit.sync_value(value);
+            if (key.key == ::saya::Key::Enter || key.key == ::saya::Key::NumpadEnter) {
+                if (editing && edit.insert_newline(0)) change(edit.text());
+                return true;
+            }
+            const auto command = text_edit_command(key, true);
+            const bool extend = any(key.modifiers, PointerModifiers::Shift);
+            const auto& layout = rows.layout(edit, window, 14.f * font_scale, 0.f);
+            if (rows.navigate(edit, layout, command, extend, viewport.viewport_height)) {
+                ++activity;
+                return true;
+            }
+            const auto rev = edit.text_revision();
+            rows.reset_column();
+            if (!fc::yaml_editor::apply(edit, window, command, extend, editing))
+                return false;
+            if (rev != edit.text_revision()) change(edit.text());
+            ++activity;
+            return true;
+        }, on_text: { (ev) =>
+            if (!editing || ev.codepoint < 32 || ev.codepoint == 127) return;
+            edit.sync_value(value);
+            const auto rev = edit.text_revision();
+            if (edit.commit(static_cast<char32_t>(ev.codepoint), ev.commit_index, ev.commit_size, ev.session_id != 0)
+                && rev != edit.text_revision()) change(edit.text());
+        }, on_composition: { (comp) =>
+            if (!comp.active || !editing) edit.cancel_preedit();
+            else {
+                edit.sync_value(value);
+                edit.set_preedit(comp.text, comp.caret);
+            }
+            ++activity;
+        })
+
+        YamlSurface(
+            geometry: rows.view(syncer.sync(edit, value, 0, 0, true), window, 14.f * font_scale, 0.f, viewport, ""),
+            offset: rows.target(syncer.sync(edit, value, 0, 0, true), window, 14.f * font_scale, 0.f, viewport, focused, ""),
+            viewport: viewport,
+            show_selection: focused || menu, show_caret: focused && editing,
+            restart: activity + syncer.sync(edit, value, 0, 0, true).text_revision(),
+            portion: fc::yaml_editor::portion(edit, dark, rows.layout(syncer.sync(edit, value, 0, 0, true), window, 14.f * font_scale, 0.f), viewport),
+            scrolled: { (m) => viewport = m; rows.observe(m); })
+        if (menu) {
+            YamlEditMenu(x: menu_x, y: menu_y, editing: editing, selected: edit.has_selection(),
+                         nonempty: !value.empty(), paste: can_paste, dismiss: { menu = false; }, apply: { (cmd) =>
+                edit.sync_value(value);
+                const auto rev = edit.text_revision();
+                fc::yaml_editor::apply(edit, window, cmd, false, editing);
+                if (rev != edit.text_revision()) change(edit.text());
+                ++activity;
+            })
+        }
+    }
+}

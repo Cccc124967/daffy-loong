@@ -1,0 +1,64 @@
+import "std"
+import cpp "i18n.h"
+import cpp "preferences.h"
+import "base.jmn"
+import "overview.jmn"
+import "about_licenses.jmn"
+import cpp "artwork.h"
+import cpp "system_info.h"
+import cpp "core_updates.h"
+import cpp "desktop_core.h"
+
+@View AboutPage {
+    @Context daffy_background: Bool = false
+    @Context engine: fc::DesktopCoreView = fc::DesktopCoreView{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context kernel_update: fc::CoreView = fc::CoreView{}
+    let active_renderer: fc::Renderer
+    @Context font_scale: Float = 1
+    @Context dark: Bool = true
+    Column(width: .fill, height: .fill, gap: tight(window) ? 11 : 15) {
+        node {
+            layout(width: .fill, height: tight(window) ? 156 : 196)
+            stack(h: .end, v: .center)
+            clip(enabled: true, radius: 14)
+            if (daffy_background) {
+                node {
+                    layout(width: .fill, height: .fill)
+                    paint(color: page_panel_bg(dark, daffy_background), radius: 14)
+                    border(color: page_panel_edge(dark, daffy_background), width: 1, radius: 14)
+                }
+            } else {
+                node {
+                    layout(width: .fill, height: .fill)
+                    image(source: fc::sky(), radius: 14, fit: .fill)
+                }
+                node {
+                    layout(width: .fill, max_width: 906, height: .fill)
+                    image(source: fc::landscape(), fit: .fill)
+                }
+            }
+            Column(width: .fill, cross: .start, pad_x: 28, gap: 10) {
+                Icon(glyph: fc::Glyph::logo, size: 42, color: daffy_background ? ink(dark) : fc::rgb(0xFFFFFF))
+                Label(value: "daffy-loong", size: 26, weight: 700, color: daffy_background ? ink(dark) : fc::rgb(0xFFFFFF))
+                Label(value: fc::app_version(), size: 14, color: daffy_background ? sub(dark) : fc::rgb(0xBCD4FB))
+            }
+        }
+        Pane(width: .fill, height: 238, grow: 0) {
+            SectionTitle(title: fc::tr(lang, "settings.about"), glyph: fc::Glyph::info)
+            Spacer(height: 16)
+            InfoLine(name: fc::tr(lang, "settings.about.ui"), value: std::string("JMN ") + JMN_RUNTIME_VERSION)
+            Hairline()
+            InfoLine(name: fc::tr(lang, "settings.renderer"), value: fc::renderer_name(lang, active_renderer))
+            Hairline()
+            InfoLine(name: fc::tr(lang, "settings.core"), value: (engine.version.empty() ? kernel_update.installed : engine.version) + " · " + engine.status)
+            Spacer(height: 18)
+            node {
+                layout(width: .fill)
+                text(content: fc::tr(lang, "settings.about.note"), size: 14.0f * font_scale, wrap: .word,
+                     color: glass_ink(dark, daffy_background, sub(dark)))
+            }
+        }
+        LicenseCard()
+    }
+}

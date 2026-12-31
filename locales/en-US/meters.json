@@ -1,0 +1,16 @@
+{
+  "meter.device": "PC network",
+  "meter.deviceHint": "Physical adapters on this PC · System-wide TCP connections",
+  "meter.coreHint": "Traffic and connections for the managed mihomo process only",
+  "meter.tcp": "TCP",
+  "meter.netDown": "PC down",
+  "meter.netUp": "PC up",
+  "meter.coreDown": "Core down",
+  "meter.coreUp": "Core up",
+  "meter.memory": "App {} MB  +  mihomo {}",
+  "meter.start": "Start core",
+  "meter.stop": "Stop core",
+  "meter.local": "Local core",
+  "meter.endpoint": "SOCKS5 host:port",
+  "meter.install": "Install mihomo to run it locally without changing the system proxy."
+}

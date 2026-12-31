@@ -1,0 +1,10 @@
+{
+  "sysproxy.read": "无法读取 系统代理设置",
+  "sysproxy.conflict": "已有系统代理或自动配置脚本，请先关闭再试",
+  "sysproxy.listener": "自有 mihomo 的本地监听已失效或变更，请重新开启系统代理",
+  "sysproxy.journal": "系统代理恢复记录不可用，请检查数据目录和其他运行实例",
+  "sysproxy.guard": "系统代理恢复进程不可用，已取消接管",
+  "sysproxy.changed": "系统代理设置已被其他程序或用户更改，已保留外部设置",
+  "sysproxy.apply": "系统代理设置未生效",
+  "sysproxy.restore": "系统代理恢复失败，已保留恢复记录，将重试"
+}

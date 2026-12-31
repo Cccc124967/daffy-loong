@@ -1,0 +1,307 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "config_dialog.jmn"
+import "conflicts.jmn"
+import "network_visuals.jmn"
+import cpp "preferences.h"
+import cpp "core_updates.h"
+import cpp "desktop_core.h"
+import cpp "home_proxy.h"
+import cpp "title_feedback.h"
+
+@View CoreButton {
+    @Context dark: Bool = true
+    let title: String
+    let glyph: fc::Glyph
+    let enabled: Bool = true
+    let primary: Bool = false
+    let wide: Float = 110
+    @Event run: () -> Void
+    node {
+        input(enabled: enabled)
+        layer(opacity: enabled ? 1.f : .48f)
+        Action(width: wide, height: 34, gap: 6,
+               normal: primary ? fc::rgb(0x3578EF) : tone(dark, 0x253B60, 0xE7F0FF),
+               hover: primary ? fc::rgb(0x478AFF) : tone(dark, 0x314D79, 0xD9E9FF),
+               run: { if (enabled) run(); }) {
+            Icon(glyph: glyph, size: 15, color: primary ? fc::rgb(0xFFFFFF) : blue(dark))
+            Label(value: title, size: 13, weight: 500, color: primary ? fc::rgb(0xFFFFFF) : blue(dark))
+        }
+    }
+}
+
+@View CoreVersion {
+    @Context dark: Bool = true
+    let title: String
+    let version: String
+    let accent: Bool = false
+    Column(width: 0, grow: 1, gap: 6, cross: .start) {
+        Label(value: title, size: 12.5, color: sub(dark))
+        Label(value: version, size: 17, weight: 600, color: accent ? blue(dark) : ink(dark))
+    }
+}
+
+@View CoreInstall {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context kernel_update: fc::CoreView = fc::CoreView{}
+    let confirming: Bool
+    @Event submit: (fc::CoreTask) -> Void
+    node {
+        layout(width: .fill, pad_x: 16, pad_y: 15)
+        linear(axis: .vertical, gap: 14, cross: .stretch)
+        paint(color: tone(dark, 0x1E293B, 0xF4F7FD), radius: 11)
+        Row(width: .fill, gap: 12) {
+            CoreVersion(title: fc::tr(lang, "settings.core.local"), version: kernel_update.installed)
+            CoreVersion(title: fc::tr(lang, "settings.core.latest"), version: kernel_update.latest.empty() ? fc::tr(lang, "settings.core.unchecked") : kernel_update.latest,
+                        accent: kernel_update.available)
+            CoreButton(title: kernel_update.cancellable ? fc::tr(lang, "settings.core.cancel") :
+                               kernel_update.can_install ? fc::tr(lang, "settings.core.install") : fc::tr(lang, "settings.core.download"),
+                       glyph: kernel_update.cancellable ? fc::Glyph::close :
+                               kernel_update.can_install ? fc::Glyph::check : fc::Glyph::down,
+                       primary: !kernel_update.busy, wide: 108,
+                       enabled: !confirming && (kernel_update.cancellable || kernel_update.can_install || kernel_update.can_download),
+                       run: {
+                           const auto task = kernel_update.cancellable ? fc::CoreTask::cancel :
+                               kernel_update.can_install ? fc::CoreTask::install : fc::CoreTask::download;
+                           submit(task);
+                       })
+        }
+        Hairline()
+        Column(width: .fill, gap: 7, cross: .start) {
+            Row(width: .fill, gap: 7) {
+                Icon(glyph: kernel_update.error ? fc::Glyph::info : kernel_update.busy ? fc::Glyph::reload :
+                            kernel_update.current.empty() ? fc::Glyph::file : fc::Glyph::check,
+                     size: 16, color: kernel_update.error ? tone(dark, 0xFF997E, 0xBB4625) : blue(dark))
+                Label(value: kernel_update.action, size: 13.5, weight: 600)
+                Spacer()
+                Label(value: kernel_update.transfer, size: 12.5, color: sub(dark))
+            }
+            if (!kernel_update.transfer.empty()) {
+                ProgressBar(value: kernel_update.progress, height: 6, track_color: line_color(dark), fill_color: blue(dark))
+            }
+            Tooltip(text: kernel_update.detail) {
+                Label(value: kernel_update.detail, size: 12.5,
+                      color: kernel_update.error ? tone(dark, 0xFF997E, 0xBB4625) : sub(dark))
+            }
+        }
+    }
+}
+
+@View CoreAutomatic {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context kernel_update: fc::CoreView = fc::CoreView{}
+    let confirming: Bool
+    @Event toggle: () -> Void
+    Row(width: .fill, gap: 12) {
+        Column(width: 0, grow: 1, gap: 5, cross: .start) {
+            Row(gap: 4) {
+                Label(value: fc::tr(lang, "settings.autoUpdate"), weight: 500)
+                HelpTip(topic: "core_auto")
+            }
+            Label(value: kernel_update.automatic && !kernel_update.next_check.empty() ?
+                         fc::tf(lang, "settings.core.next", kernel_update.next_check) :
+                         kernel_update.current.empty() ? fc::tr(lang, "settings.core.autoRequires") : fc::tr(lang, "settings.core.autoHint"),
+                  size: 12.5, color: sub(dark))
+        }
+        node {
+            input(enabled: !confirming && (kernel_update.automatic || (!kernel_update.busy && !kernel_update.current.empty())))
+            layer(opacity: kernel_update.automatic || (!kernel_update.busy && !kernel_update.current.empty()) ? 1.f : .46f)
+            Action(width: 42, height: 36, run: {
+                toggle();
+            }) {
+                SwitchTrack(checked: kernel_update.automatic)
+            }
+        }
+    }
+}
+
+@View CoreSettingsFooter {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context kernel_update: fc::CoreView = fc::CoreView{}
+    let issue: String
+    @Event close: () -> Void
+
+    Row(width: .fill, height: 36, gap: 8) {
+        Column(width: 0, grow: 1, cross: .start) {
+            Label(value: issue.empty() ? fc::tr(lang, fc::core_requires_manual_install ? "settings.core.manual" : "settings.core.origin") : issue,
+                  size: 12.5, color: issue.empty() ? sub(dark) : tone(dark, 0xFF997E, 0xBB4625))
+        }
+        Action(width: lang == fc::Language::en ? 102 : 86, height: 34, normal: tone(dark, 0x253B60, 0xE7F0FF),
+               hover: tone(dark, 0x314D79, 0xD9E9FF), run: { close(); }) {
+            Label(value: kernel_update.busy ? fc::tr(lang, "settings.core.background") : fc::tr(lang, "settings.done"), size: 13.5, weight: 600, color: blue(dark))
+        }
+    }
+}
+
+@View LocalCoreControl {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context engine: fc::DesktopCoreView = fc::DesktopCoreView{}
+    @Context kernel_update: fc::CoreView = fc::CoreView{}
+    let confirming: Bool
+    @Event inspect: () -> Void
+    @State endpoint: String = ""
+    Column(width: .fill, gap: 6, cross: .start) {
+        Row(width: .fill, height: 36, gap: 10) {
+            Label(value: fc::tr(lang, "meter.local"), weight: 500)
+            Label(value: engine.status, color: engine.running ? green(dark) : sub(dark), size: 12)
+            Column(width: 0, grow: 1, cross: .stretch) {
+                if (engine.can_stop || engine.busy) {
+                    Label(value: engine.address, size: 13, weight: 500)
+                } else {
+                    TextField(value: endpoint, placeholder: fc::tr(lang, "meter.endpoint"), clearable: true,
+                              on_change: { (v) => endpoint = v; })
+                }
+            }
+            CoreButton(title: fc::tr(lang, engine.can_stop ? "meter.stop" : "meter.start"),
+                       glyph: engine.can_stop ? fc::Glyph::close : fc::Glyph::play,
+                       enabled: engine.can_stop || (!confirming && !engine.busy && !kernel_update.busy &&
+                                !endpoint.empty() && !kernel_update.current.empty()), run: {
+                if (engine.can_stop) {
+                    fc::home_proxy().stop(feedback);
+                } else if (fc::desktop_core().start(endpoint)) endpoint = "";
+                else feedback.error("notice.core_blocked");
+            })
+        }
+        Row(width: .fill, gap: 8) {
+            Column(width: 0, grow: 1, cross: .stretch) {
+                Tooltip(text: engine.detail) {
+                    Label(value: !engine.error && !engine.can_stop && kernel_update.current.empty() ? fc::tr(lang, "meter.install") : engine.detail,
+                          color: engine.error ? tone(dark, 0xFF997E, 0xBB4625) : sub(dark), size: 12.5)
+                }
+            }
+            if (!confirming && endpoint.empty() && (engine.error || engine.can_stop)) {
+                ConflictLink(open: { inspect(); })
+            }
+        }
+    }
+}
+
+@View CoreSettingsHeader {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context kernel_update: fc::CoreView = fc::CoreView{}
+    let confirming: Bool
+    @Event check: () -> Void
+    Row(width: .fill, height: 34) {
+        SectionTitle(title: fc::tr(lang, "settings.core.manage"), glyph: fc::Glyph::chip)
+        Spacer()
+        CoreButton(title: fc::tr(lang, fc::core_requires_manual_install ? "shell.rescan" : "settings.check"), glyph: fc::Glyph::reload,
+                   enabled: !kernel_update.busy && !confirming, run: {
+                       check();
+                   })
+    }
+}
+
+@View CoreRollback {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context kernel_update: fc::CoreView = fc::CoreView{}
+    let restore: String
+    @Event prepare: (String) -> Void
+    @Event apply: () -> Void
+    Row(width: .fill, gap: 10) {
+        Column(width: 0, grow: 1, gap: 5, cross: .start) {
+            Label(value: restore.empty() ? fc::tr(lang, "settings.core.rollback") : fc::tf(lang, "settings.core.confirm", restore), weight: 500)
+            Label(value: !restore.empty() ? fc::tr(lang, "settings.core.disable") :
+                         kernel_update.previous.empty() ? fc::tr(lang, "settings.core.noPrevious") : fc::tf(lang, "settings.core.previous", kernel_update.previous),
+                  size: 12.5, color: sub(dark))
+        }
+        if (restore.empty()) {
+            CoreButton(title: fc::tr(lang, "settings.core.revert"), glyph: fc::Glyph::restore, enabled: kernel_update.can_rollback,
+                       run: { prepare(kernel_update.previous); })
+        } else {
+            Action(width: 60, height: 34, run: { prepare(""); }) {
+                Label(value: fc::tr(lang, "settings.cancel"), size: 13, color: sub(dark))
+            }
+            CoreButton(title: fc::tr(lang, "settings.core.revertConfirm"), glyph: fc::Glyph::restore, primary: true, enabled: !kernel_update.busy, run: {
+                apply();
+            })
+        }
+    }
+}
+
+@View CoreSettings {
+    let prefs: fc::Preferences
+    @Event change: (fc::Preferences) -> Void
+    @Event retired: () -> Void
+    @State inspecting: Bool = false
+    if (inspecting) {
+        ConflictDialog(retired: { retired(); })
+    } else {
+        CoreSettingsPanel(prefs: prefs, change: { (next) => change(next); }, retired: { retired(); },
+                          inspect: { inspecting = true; })
+    }
+}
+
+@View CoreSettingsPanel {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context kernel_update: fc::CoreView = fc::CoreView{}
+    let prefs: fc::Preferences
+    @Event change: (fc::Preferences) -> Void
+    @Event retired: () -> Void
+    @Event inspect: () -> Void
+    @State closing: Bool = false
+    @State restore: String = ""
+    @State issue: String = ""
+
+    ConfigDialog(max_width: 568, gap: 14, closing: closing, retired: { retired(); }) {
+        header {
+            CoreSettingsHeader(confirming: !restore.empty(), check: {
+                const auto task = fc::core_requires_manual_install ? fc::CoreTask::inspect : fc::CoreTask::check;
+                issue = fc::desktop_updates().request(task) ? "" : fc::tr(lang, "settings.core.retry");
+                if (!issue.empty()) feedback.warning("notice.busy");
+            })
+        }
+        if (fc::core_requires_manual_install) {
+            Column(width: .fill, gap: 10, cross: .start) {
+                Label(value: kernel_update.summary, size: 14, weight: 600)
+                node {
+                    layout(width: .fill)
+                    text(content: fc::tr(lang, "shell.installMac"), size: 13, wrap: .word, color: sub(dark))
+                }
+            }
+            Hairline()
+        } else {
+            CoreInstall(confirming: !restore.empty(), submit: { (task) =>
+                issue = fc::desktop_updates().request(task) ? "" : fc::tr(lang, "settings.core.changed");
+                if (!issue.empty()) feedback.error("notice.update_failed");
+            })
+        }
+        LocalCoreControl(confirming: !restore.empty(), inspect: { inspect(); })
+        if (!fc::core_requires_manual_install) {
+            Hairline()
+            CoreAutomatic(confirming: !restore.empty(), toggle: {
+                const auto next = fc::set_core_auto_update(prefs, !kernel_update.automatic);
+                change(next);
+                issue = next.saved ? "" : fc::tr(lang, "settings.core.saveError");
+            })
+            Hairline()
+            CoreRollback(restore: restore, prepare: { (v) => issue = ""; restore = v; }, apply: {
+                    const auto current = fc::desktop_updates().view();
+                    if (!current.can_rollback || current.previous != restore || current.current != kernel_update.current) {
+                        issue = fc::tr(lang, "settings.core.localChanged");
+                    } else {
+                        const auto next = fc::set_core_auto_update(prefs, false);
+                        change(next);
+                        if (!next.saved) issue = fc::tr(lang, "settings.core.rollbackFailed");
+                        else {
+                            fc::desktop_updates().configure(false);
+                            issue = fc::desktop_updates().request(fc::CoreTask::rollback) ? "" : fc::tr(lang, "settings.core.reconfirm");
+                        }
+                    }
+                    if (!issue.empty()) feedback.error("notice.update_failed");
+                    restore = "";
+            })
+        }
+        footer {
+            CoreSettingsFooter(issue: issue, close: { closing = true; })
+        }
+    }
+}

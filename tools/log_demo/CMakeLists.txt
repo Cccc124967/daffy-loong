@@ -1,0 +1,10 @@
+jmn_add_application(LogDemo demo.jmn)
+set_target_properties(LogDemo PROPERTIES EXCLUDE_FROM_ALL TRUE)
+set_source_files_properties("${JMN_SDK_ROOT}/share/jmn/ui_application_main.cpp" PROPERTIES HEADER_FILE_ONLY TRUE)
+set_property(SOURCE main.cpp APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_BINARY_DIR}/jmn-generated/LogDemo/jmn_application.jmn.h")
+target_sources(LogDemo PRIVATE main.cpp demo.rc ../../src/artwork.cpp)
+target_include_directories(LogDemo PRIVATE . ../../src ../../assets)
+target_compile_definitions(LogDemo PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_options(LogDemo PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/bigobj;/MP>")
+target_link_libraries(LogDemo PRIVATE windowscodecs ole32 ws2_32 fc_home_catalog)

@@ -1,0 +1,15 @@
+{
+  "diag.error.owner": "无法核实自有内核监听端口",
+  "diag.error.system": "无法确认目标使用本程序的系统代理，请检查系统代理开关和例外列表。",
+  "diag.error.tun": "本程序的 TUN 尚未就绪，请先开启虚拟网卡。",
+  "diag.error.family": "当前无法建立所选 IP 版本的连接。",
+  "diag.error.timeout": "探测超时",
+  "diag.error.echo": "未取得有效的公网地址",
+  "diag.error.request": "目标请求未成功",
+  "diag.error.protocol": "探测结果格式无效",
+  "diag.error.auth": "不支持当前代理认证格式",
+  "diag.error.cancel": "已取消探测",
+  "diag.error.changed": "内核或配置已变更，请重测",
+  "diag.error.launch": "无法运行 daffy-probe，请检查安装文件",
+  "diag.error.core": "请先启动自有内核"
+}

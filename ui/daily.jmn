@@ -1,0 +1,393 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import "overview.jmn"
+import "route_views.jmn"
+import cpp "group_view.h"
+import cpp "home_proxy.h"
+import cpp "skyline.h"
+import cpp "<array>"
+import cpp "<algorithm>"
+
+@View GroupTileSurface {
+    @Context daffy_background: Bool = false
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let item: fc::GroupItem
+    @Content children
+    let art_width: Float
+    let art_bottom: Float = 1
+    @Event pick: () -> Void
+    @State over: Bool = false
+    @State down: Bool = false
+    @State ring: Bool = false
+    node {
+        layout(grow: 1, height: .fill)
+        stack(h: .end, v: .end)
+        clip(enabled: true, radius: 10)
+        cursor(style: .hand)
+        focus(on_state: { (f, visible) => ring = f && visible; })
+        input(on_state: { (h,p) => over = h; down = p; }, on_click: { pick(); })
+        paint(color: daffy_background ? (down ? fc::rgb(0x558AFF, .40f) :
+                     item.active ? fc::rgb(0x4A94FF, over ? .32f : .23f) :
+                     over ? fc::rgb(0xB3CDFF, .28f) : glass_fill(dark, true, tone(dark, 0x112039, 0xFFFFFF))) :
+                     down ? tone(dark, 0x2B4162, 0xD7E8FF) :
+                     item.active ? tone(dark, 0x1F3759, 0xEAF3FF) :
+                     over ? tone(dark, 0x253652, 0xEDF4FF) : tone(dark, 0x1D293D, 0xF4F7FC), radius: 10)
+        border(width: ring || item.active ? 1.5 : 1, radius: 10,
+               color: ring || item.active ? tone(dark, 0x579BFF, 0x468AFF) :
+                      over ? tone(dark, 0x426DA8, 0xADCCFA) : glass_edge(dark, daffy_background, tone(dark, 0x2B3950, 0xE5ECF6)))
+        transition(enabled: motion, border_color: TweenSpec::linear(0.13), background_color: TweenSpec::linear(0.13))
+        if (!daffy_background) {
+            node {
+                layout(width: art_width, height: art_width * 52.f / 88.f, margin_right: 4, margin_bottom: art_bottom)
+                image(source: fc::skyline(item.exit().code), fit: .fill,
+                      tint: item.active ? tone(dark, 0x509DF4, 0x80B3F9) : tone(dark, 0x435D82, 0xBDCEE8))
+            }
+        }
+        children()
+    }
+}
+
+@View FavoriteTile {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let item: fc::GroupItem
+    let small: Bool
+    let art_width: Float
+    @Event pick: () -> Void
+    GroupTileSurface(item: item, art_width: art_width, pick: { pick(); }) {
+        Column(width: .fill, height: .fill, pad_x: small ? 11 : 15, gap: small ? 4 : 7, main: .center) {
+            Row(width: .fill, gap: 6) {
+                Column(width: 0, grow: 1) {
+                    Label(value: fc::group_label(lang, item.group, small), size: small ? 13.5 : 14.5, weight: 600,
+                          color: item.active ? tone(dark, 0xAFD5FF, 0x1B60C3) : ink(dark))
+                }
+                if (item.active) {
+                    node {
+                        layout(width: 17, height: 17)
+                        stack(h: .center, v: .center)
+                        paint(color: fc::rgb(0x4087FF), radius: 9)
+                        Icon(glyph: fc::Glyph::check, size: 12, color: fc::rgb(0xFFFFFF))
+                    }
+                }
+            }
+            if (!small || item.custom) {
+                Row(width: .fill, gap: 4) {
+                    if (item.custom) { Icon(glyph: fc::Glyph::connections, size: 13, color: blue(dark)) }
+                    Label(value: item.custom ? item.detail(lang, small) : item.exit().protocol, size: 11.5, color: sub(dark))
+                }
+            }
+            if (item.has_failure()) {
+                Label(value: item.delay_label(lang), size: 12, color: sub(dark))
+            } else { Latency(delay: item.delay(), color: latency_color(dark, item.delay())) }
+        }
+    }
+}
+
+@View CompactFavorite {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let item: fc::GroupItem
+    @Event pick: () -> Void
+    GroupTileSurface(item: item, art_width: 43, pick: { pick(); }) {
+        Column(width: .fill, height: .fill, pad_x: 9, main: .center, gap: 5) {
+            Row(width: .fill, gap: 5) {
+                Column(width: 0, grow: 1) {
+                    Tooltip(text: fc::group_label(lang, item.group) + " · " + item.detail(lang)) {
+                        Label(value: fc::group_label(lang, item.group, true), size: 13, weight: 600,
+                              color: item.active ? blue(dark) : ink(dark))
+                    }
+                }
+                if (item.active) { Icon(glyph: fc::Glyph::check, size: 14, color: blue(dark)) }
+            }
+            Row(gap: 5) {
+                if (item.custom) { Icon(glyph: fc::Glyph::connections, size: 14, color: blue(dark)) }
+                else { Label(value: item.exit().code, color: sub(dark), size: 11, weight: 500) }
+                Label(value: item.delay_label(lang), size: 12, color: latency_color(dark, item.delay()))
+            }
+        }
+    }
+}
+
+@View FavoriteListRow {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let item: fc::GroupItem
+    @Event pick: () -> Void
+    Action(width: .fill, height: 0, grow: 1, start: true, gap: 9, pad_x: 8,
+           normal: item.active ? (daffy_background ? fc::rgb(0x4A94FF, .23f) : tone(dark, 0x20385C, 0xE8F2FF)) : clear(), run: { pick(); }) {
+        Row(width: 27, main: .center) {
+            if (item.custom) { Icon(glyph: fc::Glyph::connections, size: 17, color: blue(dark)) }
+            else { Label(value: item.exit().code, color: item.active ? blue(dark) : sub(dark), size: 12, weight: 600) }
+        }
+        Column(grow: 1) {
+            Label(value: fc::group_label(lang, item.group, true), size: 13.5, weight: item.active ? 600 : 500, color: item.active ? blue(dark) : ink(dark))
+        }
+        if (item.active) { Icon(glyph: fc::Glyph::check, size: 15, color: blue(dark)) }
+        Row(width: 56, main: .end) {
+            Label(value: item.delay_label(lang), size: 12,
+                  color: latency_color(dark, item.delay()))
+        }
+    }
+}
+
+@View AddShortcut {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let tile: Bool
+    let compact: Bool = false
+    let slot: Int
+    @Event add: () -> Void
+    node {
+        layout(grow: 1, width: tile ? .auto : .fill, height: tile ? .fill : .auto)
+        linear(axis: .vertical, cross: .stretch)
+        Action(width: .fill, height: 0, grow: 1, gap: 4, radius: 9,
+               normal: glass_fill(dark, daffy_background, tone(dark, 0x1D293D, 0xF4F7FC)), run: { add(); }) {
+            Label(value: std::to_string(slot + 1), color: sub(dark), weight: 600, size: 13)
+            Label(value: fc::tr(lang, compact ? "home.route.pin" : "home.route.addPin"), color: blue(dark), size: 13)
+        }
+    }
+}
+
+@View GroupSummary {
+    let items: List<fc::GroupItem>
+    let wide: Float
+    let mode: Int
+    @Event pick: (String) -> Void
+    @Event arrange: (Int) -> Void
+
+    if (mode != 2) {
+        Column(width: .fill, height: .fill, gap: mode == 1 ? 6 : 10) {
+            for (r in std::array{0, 1}) key(r) {
+                Row(width: .fill, grow: 1, gap: mode == 1 ? 6 : 10, cross: .stretch) {
+                    for (slot in std::array{2 * r, 2 * r + 1}) key(slot) {
+                        if (items[slot].pin) {
+                            if (mode == 1) {
+                                CompactFavorite(item: items[slot], pick: { pick(items[slot].group.id); })
+                            } else {
+                                FavoriteTile(item: items[slot],
+                                             small: wide < 480 || window.height() < 745,
+                                             art_width: wide < 480 || window.height() < 745 ? 68.f :
+                                                        std::clamp(std::min(wide * 0.18f, (window.height() - 585.f) * 0.48f), 88.f, 172.f),
+                                             pick: { pick(items[slot].group.id); })
+                            }
+                        } else {
+                            AddShortcut(tile: true, compact: mode == 1, slot: slot, add: { arrange(slot); })
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        Column(width: .fill, height: .fill, gap: 3) {
+            for (slot in std::array{0, 1, 2, 3}) key(slot) {
+                if (items[slot].pin) {
+                    FavoriteListRow(item: items[slot], pick: { pick(items[slot].group.id); })
+                } else {
+                    AddShortcut(tile: false, slot: slot, add: { arrange(slot); })
+                }
+            }
+        }
+    }
+}
+
+// Keep favorite order across the small and expanded views. Filters never
+// change a group's index in the underlying catalog.
+func visible_groups(home: fc::Home, tab: Int) -> List<fc::GroupItem> {
+    auto result = fc::group_items(home);
+    std::erase_if(result, [tab](const auto& item) {
+        return (tab == 1 && !item.custom) || (tab == 2 && item.custom);
+    });
+    std::stable_sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
+        return (a.pin ? a.pin : fc::favorite_limit + 1) < (b.pin ? b.pin : fc::favorite_limit + 1);
+    });
+    return result;
+}
+
+@View GroupDetailTile {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let item: fc::GroupItem
+    let full: Bool
+    let compact: Bool
+    @Event pick: () -> Void
+    @Event modify: () -> Void
+    @Event pin: () -> Void
+    Column(width: .fill, height: compact ? 92 : tight(window) ? 127 : 143, cross: .stretch) {
+        GroupTileSurface(item: item, art_width: compact ? 61 : tight(window) ? 96 : 118,
+                         art_bottom: compact ? 31 : 40, pick: { pick(); }) {
+            Column(width: .fill, height: .fill, pad_x: compact ? 10 : 15, pad_y: compact ? 8 : 12, gap: compact ? 3 : 5) {
+                Row(width: .fill, gap: 7) {
+                    if (item.custom) { Icon(glyph: fc::Glyph::connections, size: 16, color: blue(dark)) }
+                    Column(width: 0, grow: 1) {
+                        Tooltip(text: fc::group_label(lang, item.group)) {
+                            Label(value: fc::group_label(lang, item.group), size: compact ? 13.5 : 15, weight: 600,
+                                  color: item.active ? blue(dark) : ink(dark))
+                        }
+                    }
+                    if (item.active) { Icon(glyph: fc::Glyph::check, size: 18, color: blue(dark)) }
+                }
+                Row(width: .fill) {
+                    Tooltip(text: item.detail(lang) + (item.group.note.empty() ? "" : " · " + item.group.note)) {
+                        Label(value: compact && !item.group.note.empty() ? item.group.note : item.detail(lang, compact),
+                              size: compact ? 11.5 : 12.5, color: sub(dark))
+                    }
+                }
+                if (!compact && !item.group.note.empty()) {
+                    Row(width: .fill) { Label(value: item.group.note, size: 12, color: sub(dark)) }
+                }
+                Spacer()
+                Row(width: .fill, gap: 5) {
+                    if (compact || item.has_failure()) {
+                        Label(value: item.delay_label(lang), color: latency_color(dark, item.delay()), size: 12, weight: 600)
+                    } else { Latency(delay: item.delay(), color: latency_color(dark, item.delay())) }
+                    Spacer()
+                    if (item.custom) {
+                        Action(height: 27, pad_x: compact ? 5 : 9, normal: panel_bg(dark), run: { modify(); }) {
+                            Label(value: fc::tr(lang, "home.edit"), size: 12, color: blue(dark))
+                        }
+                    }
+                    Tooltip(text: item.pin ? fc::tr(lang, "home.route.unpin") : full ? fc::tr(lang, "home.route.full") : fc::tr(lang, "home.route.pinHint")) {
+                        Action(height: 27, pad_x: compact ? 5 : 9, normal: item.pin ? tone(dark, 0x294B75, 0xDDEBFF) : panel_bg(dark),
+                               run: { if (item.pin || !full) pin(); }) {
+                            Label(value: item.pin ? fc::tf(lang, "home.route.pinned", item.pin) : fc::tr(lang, "home.route.pin"),
+                                  size: 12, color: item.pin || !full ? blue(dark) : sub(dark))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+func route_columns(mode: Int, wide: Float) -> Int {
+    if (mode == 2) return 1;
+    if (mode == 1) return std::clamp(int((wide - 50.f) / 208.f), 2, 6);
+    return wide < 780 ? 2 : wide < 1110 ? 3 : 4;
+}
+
+@View RouteItem {
+    let mode: Int
+    let item: fc::GroupItem
+    let full: Bool
+    @Event pick: () -> Void
+    @Event modify: () -> Void
+    @Event pin: () -> Void
+    if (mode == 2) {
+        GroupLine(item: item, full: full, pick: { pick(); }, modify: { modify(); }, pin: { pin(); })
+    } else {
+        GroupDetailTile(item: item, full: full, compact: mode == 1,
+                        pick: { pick(); }, modify: { modify(); }, pin: { pin(); })
+    }
+}
+
+@View GroupDetails {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let home: fc::Home
+    let wide: Float
+    let tab: Int
+    let mode: Int
+    let items: List<fc::GroupItem>
+    @State bar: ScrollMetrics
+    @Event edit: (fc::Home) -> Void
+    @Event sheet: (fc::GroupSheet) -> Void
+
+    if (tab == 1 && home.custom.empty()) {
+        Column(width: .fill, grow: 1, main: .center, cross: .center, gap: 12) {
+            Icon(glyph: fc::Glyph::connections, size: 36, color: blue(dark))
+            Label(value: fc::tr(lang, "home.route.empty"), size: 15, color: sub(dark))
+            Action(height: 32, pad_x: 12, normal: tone(dark, 0x263F64, 0xE6F0FF),
+                   run: { sheet(fc::GroupSheet::editor(home)); }) {
+                Label(value: fc::tr(lang, "home.route.new"), color: blue(dark))
+            }
+        }
+    } else if (items.empty()) {
+        Column(width: .fill, grow: 1, main: .center, cross: .center, gap: 12) {
+            Icon(glyph: fc::Glyph::plane, size: 36, color: blue(dark))
+            Label(value: fc::tr(lang, "home.route.noNodes"), size: 14, color: sub(dark))
+        }
+    } else {
+        DetailGrid(columns: route_columns(mode, wide), row_gap: mode == 2 ? 5 : mode == 1 ? 9 : 12, bar: bar, change: { (m) => bar = m; }) {
+            for (item in items) key(item.group.id) {
+                RouteItem(mode: mode, item: item, full: home.favorites.size() == fc::favorite_limit,
+                    pick: { if (fc::home_proxy().allow_change(feedback)) edit(fc::select_group(home, item.group.id)); },
+                    modify: { sheet(fc::GroupSheet::editor(home, item.group)); },
+                    pin: { edit(fc::toggle_pin(home, item.index)); })
+            }
+        }
+    }
+}
+
+// Keep only the outgoing and incoming layouts alive. During rapid changes,
+// reversing uses the existing pair, and a third destination waits for it.
+@View RouteLayouts {
+    @Context motion: Bool = true
+    let mode: Int
+    let home: fc::Home
+    let wide: Float
+    let tab: Int = -1
+    @Event edit: (fc::Home) -> Void
+    @Event sheet: (fc::GroupSheet) -> Void
+    @State shown: Int = -1
+    @State previous: Int = -1
+    @State revision: Int = 0
+
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .stretch, v: .stretch)
+        clip(enabled: true)
+        node {
+            timer(enabled: mode != shown && (shown == previous || mode == previous || !motion), delay_ms: 0, on_timeout: {
+                previous = !motion || shown < 0 ? mode : shown;
+                shown = mode;
+                revision = revision + 1;
+            })
+        }
+        timer(enabled: shown != previous, restart: revision, delay_ms: motion ? 245 : 0, on_timeout: { previous = shown; })
+        for (kind in std::array{0, 1, 2}) key(kind) {
+            RouteLayer(kind: kind, current: shown < 0 || !motion ? mode : shown, previous: !motion ? mode : previous,
+                       home: home, wide: wide, tab: tab, edit: { (next) => edit(next); }, sheet: { (next) => sheet(next); })
+        }
+    }
+}
+
+@View RouteLayer {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context motion: Bool = true
+    let kind: Int
+    let current: Int
+    let previous: Int
+    let home: fc::Home
+    let wide: Float
+    let tab: Int
+    @Event edit: (fc::Home) -> Void
+    @Event sheet: (fc::GroupSheet) -> Void
+    node {
+        layout(width: .fill, height: .fill)
+        linear(axis: .vertical, cross: .stretch)
+        layer(opacity: current == kind ? 1.f : 0.f)
+        transform(translate_y: current == kind ? 0.f : current < kind ? 12.f : -12.f,
+                  scale_x: current == kind ? 1.f : .982f, scale_y: current == kind ? 1.f : .982f,
+                  pivot_x: .5, pivot_y: .25)
+        transition(enabled: motion && current != previous && previous >= 0 && (kind == current || kind == previous),
+                   translate_y: TweenSpec::ease_out(.23), scale_x: TweenSpec::ease_out(.23),
+                   scale_y: TweenSpec::ease_out(.23), opacity: TweenSpec::ease_out(.18))
+        input(enabled: kind == current)
+        hit_test(policy: kind == current ? .passthrough : .none)
+        if (kind == current || kind == previous) {
+            if (tab < 0) {
+                GroupSummary(items: fc::shortcut_grid(home, home.favorite_slots()), wide: wide, mode: kind,
+                             arrange: { (slot) => sheet(fc::GroupSheet::arrange(home, slot)); },
+                             pick: { (id) => if (fc::home_proxy().allow_change(feedback)) edit(fc::select_group(home, id)); })
+            } else {
+                GroupDetails(home: home, wide: wide, mode: kind, tab: tab, items: visible_groups(home, tab),
+                             edit: { (next) => edit(next); }, sheet: { (next) => sheet(next); })
+            }
+        }
+    }
+}

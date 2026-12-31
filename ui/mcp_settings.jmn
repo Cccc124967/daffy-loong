@@ -1,0 +1,177 @@
+import "std"
+import "base.jmn"
+import "config_dialog.jmn"
+import "core_updates.jmn"
+import "network_visuals.jmn"
+import cpp "desktop_mcp.h"
+import cpp "title_feedback.h"
+
+func mcp_permission_key(index: Int) -> String {
+    if (index == 0) return "mcpSettings.traffic";
+    if (index == 1) return "mcpSettings.conflicts";
+    if (index == 2) return "mcpSettings.config";
+    if (index == 3) return "mcpSettings.updates";
+    if (index == 4) return "mcpSettings.topology";
+    if (index == 5) return "mcpSettings.drafts";
+    if (index == 6) return "mcpSettings.edits";
+    return "mcpSettings.history";
+}
+
+@View McpSettingsNote {
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let value: String
+    let emphasis: Bool = false
+    node {
+        layout(width: .fill)
+        text(content: value, wrap: .word, size: 12.5 * font_scale, color: emphasis ? ink(dark) : sub(dark))
+    }
+}
+
+@View McpPermission {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let index: Int
+    let checked: Bool
+    let enabled: Bool
+    @Event toggle: () -> Void
+    node {
+        layout(width: 0, grow: 1, min_height: 58, pad_x: 12, pad_y: 8)
+        linear(axis: .horizontal, cross: .center, gap: 8)
+        paint(color: checked ? tone(dark, 0x203453, 0xE9F2FF) : tone(dark, 0x1E293B, 0xF5F8FD), radius: 10)
+        Column(width: 0, grow: 1, cross: .stretch, gap: 3) {
+            Label(value: fc::tr(lang, mcp_permission_key(index)), size: 14, weight: 600)
+            McpSettingsNote(value: fc::tr(lang, mcp_permission_key(index) + "Hint"))
+        }
+        node {
+            input(enabled: enabled)
+            layer(opacity: enabled ? 1.f : .5f)
+            Action(width: 38, height: 36, run: { if (enabled) toggle(); }) {
+                SwitchTrack(checked: checked)
+            }
+        }
+    }
+}
+
+@View McpPermissions {
+    @Context lang: fc::Language = fc::Language::zh
+    let options: fc::McpOptions
+    let locked: Bool
+    @Event toggle: (Int) -> Void
+    Column(width: .fill, cross: .stretch, gap: 8) {
+        McpSettingsNote(value: fc::tr(lang, locked ? "mcpSettings.locked" : "mcpSettings.base"))
+        for (i in std::array{0, 2, 4, 6}) key(i) {
+            Row(width: .fill, gap: 8, cross: .stretch) {
+                McpPermission(index: i, checked: options.enabled(i), enabled: !locked && (i < 5 || options.enabled(4)),
+                              toggle: { toggle(i); })
+                McpPermission(index: i+1, checked: options.enabled(i+1), enabled: !locked && (i+1 < 5 || options.enabled(4)),
+                              toggle: { toggle(i+1); })
+            }
+        }
+        McpSettingsNote(value: fc::tr(lang, "mcpSettings.dependency"))
+    }
+}
+
+@View McpProcess {
+    @Context lang: fc::Language = fc::Language::zh
+    let session: fc::McpView
+    Column(width: .fill, cross: .stretch, gap: 4) {
+        Label(value: fc::tf(lang, "mcpSettings.client", session.pid), size: 14, weight: 600)
+        McpSettingsNote(value: session.image, emphasis: true)
+    }
+}
+
+@View McpPairPrompt {
+    @Context lang: fc::Language = fc::Language::zh
+    let request: fc::McpView
+    @Event refresh: () -> Void
+    Column(width: .fill, cross: .stretch, gap: 10) {
+        McpProcess(session: request)
+        McpSettingsNote(value: fc::tr(lang, "mcpSettings.verify"), emphasis: true)
+        Row(width: .fill, gap: 8) {
+            Spacer()
+            CoreButton(title: fc::tr(lang, "mcpSettings.deny"), glyph: fc::Glyph::close,
+                       run: { fc::mcp_pair(request.pair_ticket, false); refresh(); })
+            CoreButton(title: fc::tr(lang, "mcpSettings.allow"), glyph: fc::Glyph::check,
+                       enabled: request.pid != 0 && !request.image.empty(),
+                       run: { fc::mcp_pair(request.pair_ticket, true); refresh(); })
+        }
+    }
+}
+
+@View McpSettingsActions {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    let session: fc::McpView
+    let draft: fc::McpOptions
+    @Event refresh: () -> Void
+    @Event close: () -> Void
+    Row(width: .fill, gap: 8) {
+        if (session.pending) {
+            CoreButton(title: fc::tr(lang, "mcpSettings.review"), glyph: fc::Glyph::file, wide: 180, primary: true,
+                       run: { if (fc::mcp_open_review()) close(); else refresh(); })
+        } else {
+            CoreButton(title: fc::tr(lang, "mcpSettings.copy"), glyph: fc::Glyph::copy, wide: 180, run: {
+                const auto json = fc::mcp_client_config(session.active ? session.options : draft);
+                if (json.empty()) feedback.error("mcpSettings.missing");
+                else feedback.copied(window.set_clipboard_text(json));
+            })
+        }
+        Spacer()
+        if (session.active) {
+            CoreButton(title: fc::tr(lang, "mcpSettings.stop"), glyph: fc::Glyph::close, wide: 146,
+                       run: { fc::mcp_stop(); refresh(); })
+        } else {
+            CoreButton(title: fc::tr(lang, "mcpSettings.start"), glyph: fc::Glyph::play, wide: 146, primary: true,
+                       run: { fc::mcp_start(draft); refresh(); })
+        }
+        Action(height: 34, pad_x: 18, normal: tone(dark, 0x283346, 0xEBEFF5), run: { close(); }) {
+            Label(value: fc::tr(lang, "settings.done"), color: ink(dark), size: 13, weight: 600)
+        }
+    }
+}
+
+@View McpSettings {
+    @Context lang: fc::Language = fc::Language::zh
+    @Event retired: () -> Void
+    @State closing: Bool = false
+    @State tick: Int = 0
+    @State session: fc::McpView = fc::mcp_view()
+    @State draft: fc::McpOptions = fc::McpOptions{}
+    ConfigDialog(max_width: 664, gap: 12, closing: closing, retired: { retired(); }) {
+        header {
+            node {
+                layout(width: .fill)
+                linear(axis: .vertical, gap: 6, cross: .stretch)
+                timer(enabled: !closing, restart: tick, delay_ms: 350, on_timeout: {
+                    const auto next = fc::mcp_view();
+                    if (next != session) session = next;
+                    tick = (tick + 1) % 100000;
+                })
+                SectionTitle(title: fc::tr(lang, "mcpSettings.title"), glyph: fc::Glyph::chip)
+                McpSettingsNote(value: fc::tr(lang, session.status_key), emphasis: true)
+            }
+        }
+        if (!session.pair_ticket.empty() && !session.connected) {
+            // A new request must never reuse an allow button from an earlier ticket.
+            for (request in std::array{session}) key(request.pair_ticket) {
+                McpPairPrompt(request: request, refresh: { session = fc::mcp_view(); })
+            }
+        } else {
+            McpSettingsNote(value: fc::tr(lang, session.connected ? "mcpSettings.connected" :
+                                                session.active ? "mcpSettings.wait" : "mcpSettings.setup"), emphasis: true)
+            if (session.connected && session.pid != 0) {
+                McpProcess(session: session)
+            }
+        }
+        McpPermissions(options: session.active ? session.options : draft, locked: session.active,
+                       toggle: { (i) => if (!session.active) draft = draft.toggled(i); })
+        footer {
+            McpSettingsActions(session: session, draft: draft, refresh: {
+                session = fc::mcp_view();
+                if (session.active) draft = fc::McpOptions{};
+            }, close: { closing = true; })
+        }
+    }
+}

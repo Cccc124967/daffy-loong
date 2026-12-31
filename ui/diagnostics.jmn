@@ -1,0 +1,443 @@
+import "std"
+import "base.jmn"
+import "config_dialog.jmn"
+import "conflicts.jmn"
+import "filter_search.jmn"
+import "ip_tiles.jmn"
+import cpp "diagnostics.h"
+
+func trace_value(value: String) -> String {
+    return value.empty() ? "—" : value;
+}
+
+func trace_port(port: Int) -> String {
+    return port > 0 ? std::to_string(port) : "—";
+}
+
+func probe_method(lang: fc::Language, path: fc::diag::Path) -> String {
+    switch (path) {
+        case fc::diag::Path::mixed: return fc::tr(lang, "diag.mixed");
+        case fc::diag::Path::system: return fc::tr(lang, "diag.system");
+        case fc::diag::Path::tun4: return fc::tr(lang, "diag.socket4");
+        case fc::diag::Path::tun6: return fc::tr(lang, "diag.socket6");
+    }
+    return "—";
+}
+
+@View TraceNote {
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let value: String
+    let caution: Bool = false
+    Row(width: .fill, gap: 7) {
+        Icon(glyph: fc::Glyph::info, size: 15, color: caution ? result_ink(dark, IpTone::warning) : sub(dark))
+        node {
+            layout(width: 0, grow: 1)
+            text(content: value, wrap: .word, size: 12.5f * font_scale,
+                 color: caution ? result_ink(dark, IpTone::warning) : sub(dark))
+        }
+    }
+}
+
+@View TraceField {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let name: String
+    let value: String
+    let emphasis: Bool = false
+    Row(width: .fill, gap: 9) {
+        Column(width: 142 * font_scale, cross: .start) {
+            Label(value: fc::tr(lang, name), color: sub(dark), size: 13)
+        }
+        node {
+            layout(width: 0, grow: 1)
+            text(content: trace_value(value), size: 13.5f * font_scale, weight: emphasis ? 600 : 500,
+                 color: emphasis ? blue(dark) : ink(dark), wrap: .word)
+        }
+    }
+}
+
+// A connection row is copied on selection. Live sampling must never swap the
+// evidence underneath an open dialog, even if the connection has since closed.
+@View TraceFields {
+    @Context lang: fc::Language = fc::Language::zh
+    let item: fc::diag::Row
+    Column(width: .fill, gap: 12, cross: .stretch) {
+        TraceField(name: "diag.entry", value: trace_value(item.inbound) + "  ·  " + trace_value(item.network))
+        TraceField(name: "diag.chain", value: item.chain, emphasis: true)
+        if (!item.configured.empty()) {
+            TraceField(name: "diag.configured", value: item.configured)
+        }
+        TraceField(name: "diag.rule", value: item.rule)
+        Hairline()
+        TraceField(name: "diag.target", value: trace_value(item.host) + "  ·  " + trace_port(item.destination_port))
+        TraceField(name: "diag.process", value: item.process.empty() ? fc::tr(lang, "diag.noProcess") : item.process)
+        TraceField(name: "diag.port", value: trace_port(item.source_port))
+        TraceField(name: "diag.id", value: item.id)
+    }
+}
+
+@View TraceDialog {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let item: fc::diag::Row
+    @Event retired: () -> Void
+    @State closing: Bool = false
+    ConfigDialog(max_width: 616, closing: closing, retired: { retired(); }) {
+        header {
+            SectionTitle(title: fc::tr(lang, "diag.snapshot"), glyph: fc::Glyph::connections)
+        }
+        TraceFields(item: item)
+        footer {
+            Row(width: .fill, height: 32, gap: 9) {
+                Label(value: fc::tr(lang, "diag.frozen"), size: 12.5, color: sub(dark))
+                Spacer()
+                Action(width: 88, height: 32, normal: tone(dark, 0x293F64, 0xDFEBFF), run: { closing = true; }) {
+                    Label(value: fc::tr(lang, "diag.close"), color: blue(dark), size: 13, weight: 600)
+                }
+            }
+        }
+    }
+}
+
+@View TracePlaceholder {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context motion: Bool = true
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    let glyph: fc::Glyph
+    let title: String
+    let note: String
+    let waiting: Bool = false
+    Column(width: .fill, grow: 1, cross: .center, main: .center, gap: 11) {
+        node {
+            layout(width: 56, height: 56)
+            stack(h: .center, v: .center)
+            paint(color: glass_fill(dark, daffy_background, tone(dark, 0x203658, 0xECF3FF)), radius: 17)
+            if (waiting && motion) { BusyIndicator(size: 26, color: blue(dark)) }
+            else { Icon(glyph: glyph, size: 27, color: blue(dark)) }
+        }
+        Label(value: fc::tr(lang, title), size: 16, weight: 600)
+        Label(value: fc::tr(lang, note), size: 13, color: sub(dark))
+    }
+}
+
+@View ProbeReading {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    @Context motion: Bool = true
+    let status: fc::diag::View
+    @State reveal: Bool = false
+    node {
+        layout(width: .fill, pad_x: 14, pad_y: 12)
+        linear(axis: .vertical, gap: 9, cross: .stretch)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x1E2A3E, 0xF4F8FE)), radius: 10)
+        border(width: 1, radius: 10, color: glass_edge(dark, daffy_background, line_color(dark)))
+        Row(width: .fill, gap: 8) {
+            Icon(glyph: fc::Glyph::globe, size: 17, color: blue(dark))
+            Label(value: status.site == 1 ? "chatgpt.com" : "www.cloudflare.com", size: 14, weight: 600)
+            Spacer()
+            Label(value: "HTTP " + trace_port(status.http), size: 13, weight: 600,
+                  color: status.http == 200 ? green(dark) : result_ink(dark, IpTone::warning))
+            Label(value: status.ms > 0 ? std::to_string(status.ms) + " ms" : "—", color: sub(dark), size: 13)
+        }
+        TraceField(name: "diag.method", value: probe_method(lang, status.path))
+        Row(width: .fill, gap: 9) {
+            Label(value: fc::tr(lang, "diag.exit"), size: 13, color: sub(dark))
+            Column(width: 0, grow: 1, cross: .start) {
+                Label(value: trace_value(reveal ? status.address : status.masked_address), family: "Segoe UI",
+                      size: reveal && status.address.size() > 18 ? 13 : 18, weight: 600)
+            }
+            if (!status.address.empty()) {
+                Action(pad_x: 9, height: 26, normal: tone(dark, 0x293F64, 0xDFEBFF), run: { reveal = !reveal; }) {
+                    Label(value: fc::tr(lang, reveal ? "diag.mask" : "diag.reveal"), size: 12, color: blue(dark), weight: 600)
+                }
+            }
+        }
+        if (!status.issue.empty()) {
+            TraceNote(value: fc::tr(lang, status.issue), caution: true)
+        }
+    }
+}
+
+@View ProbeResult {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let status: fc::diag::View
+    @State appeared: Bool = false
+    @State bar: ScrollMetrics
+    node {
+        layout(width: .fill, grow: 1)
+        stack(h: .stretch, v: .stretch)
+        timer(enabled: motion && !appeared, delay_ms: 0, on_timeout: { appeared = true; })
+        layer(opacity: motion && !appeared ? 0.f : 1.f)
+        transform(translate_y: motion && !appeared ? 9.f : 0.f)
+        transition(enabled: motion, opacity: TweenSpec::ease_out(.18), translate_y: TweenSpec::ease_out(.24))
+        ScrollView(height: .fill, chain: false, elastic: motion && bar.max_y > 0,
+                   offset_y: bar.y, on_metrics: { (m) => bar = m; }) {
+            bars {
+                ScrollBar(metrics: bar, thickness: 4, track_color: clear(), thumb_color: tone(dark, 0x465671, 0xC1D0E7),
+                          on_seek: { (y) => bar.y = y; })
+            }
+            node {
+                layout(width: .fill, pad_right: bar.max_y > 0 ? 12 : 0)
+                linear(axis: .vertical, gap: 13, cross: .stretch)
+                ProbeReading(status: status)
+                TraceField(name: "diag.launched", value: "daffy-probe")
+                Row(width: .fill, height: 28, gap: 9) {
+                    SectionTitle(title: fc::tr(lang, "diag.evidence"), glyph: fc::Glyph::connections)
+                    Spacer()
+                    if (status.stale) { IpTag(title: fc::tr(lang, "diag.stale"), state: .warning) }
+                    IpTag(title: fc::tr(lang, status.associated ? "diag.matched" : "diag.unmatched"),
+                          state: status.associated && !status.stale ? .good : .warning)
+                }
+                if (status.associated) {
+                    TraceFields(item: status.match)
+                } else {
+                    TraceField(name: "diag.port", value: trace_port(status.source_port))
+                    TraceNote(value: fc::tr(lang, "diag.noProof"))
+                }
+            }
+        }
+    }
+}
+
+@View ProbeControls {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let status: fc::diag::View
+    let timeout_ms: Int
+    @Event refresh: () -> Void
+    @State site: Int = -1
+    @State method: Int = 0
+    Row(width: .fill, height: 32, gap: 10) {
+        Label(value: fc::tr(lang, "diag.method"), size: 13, color: sub(dark))
+        Spacer()
+        node {
+            input(enabled: !status.busy)
+            layer(opacity: status.busy ? .65f : 1.f)
+            transition(enabled: motion, opacity: TweenSpec::ease_out(.16))
+            PreferenceTabs(items: std::vector<std::string>{fc::tr(lang, "diag.mixed"), fc::tr(lang, "diag.system"),
+                                                          "TUN · IPv4", "TUN · IPv6"},
+                           selected: status.busy ? int(status.path) : method, wide: 420,
+                           choose: { (i) => if (!status.busy) method = i; })
+        }
+    }
+    Spacer(height: 9)
+    if ((status.busy ? int(status.path) : method) >= 2) {
+        TraceNote(value: fc::tr(lang, "diag.tunNote"), caution: true)
+    } else {
+        TraceNote(value: fc::tr(lang, (status.busy ? int(status.path) : method) == 1 ? "diag.systemNote" : "diag.mixedNote"))
+    }
+    Spacer(height: 12)
+    Row(width: .fill, height: 36, gap: 10) {
+        SectionTitle(title: "daffy-probe", glyph: fc::Glyph::flask)
+        Spacer()
+        node {
+            input(enabled: !status.busy)
+            layer(opacity: status.busy ? .65f : 1.f)
+            transition(enabled: motion, opacity: TweenSpec::ease_out(.16))
+            PreferenceTabs(items: std::vector<std::string>{"Cloudflare", "ChatGPT"}, selected: site < 0 ? status.site : site,
+                           wide: 204, choose: { (i) => site = i; })
+        }
+        node {
+            input(enabled: status.busy || status.ready)
+            layer(opacity: status.busy || status.ready ? 1.f : .44f)
+            transition(enabled: motion, opacity: TweenSpec::ease_out(.16))
+            Action(width: 122, height: 32, gap: 5, normal: status.busy ? tone(dark, 0x47332E, 0xFFF1E2) : fc::rgb(0x3578EF),
+                   hover: status.busy ? tone(dark, 0x5D4030, 0xFFE2CA) : fc::rgb(0x478AFF),
+                   press: status.busy ? tone(dark, 0x4D3729, 0xFFEAD4) : fc::rgb(0x2867CB), run: {
+                       if (status.busy) fc::diag::cancel();
+                       else if (status.ready) fc::diag::start(site < 0 ? status.site : site, timeout_ms,
+                                                             static_cast<fc::diag::Path>(method));
+                       refresh();
+                   }) {
+                Icon(glyph: status.busy ? fc::Glyph::close : fc::Glyph::play, size: 14,
+                     color: status.busy ? result_ink(dark, IpTone::warning) : fc::rgb(0xFFFFFF))
+                Label(value: fc::tr(lang, status.busy ? "diag.cancel" : "diag.run"), size: 13, weight: 600,
+                      color: status.busy ? result_ink(dark, IpTone::warning) : fc::rgb(0xFFFFFF))
+            }
+        }
+    }
+}
+
+@View DiagnosticPage {
+    @Context lang: fc::Language = fc::Language::zh
+    @State inspecting: Bool = false
+    let status: fc::diag::View
+    let pad: Float
+    let timeout_ms: Int
+    @Event refresh: () -> Void
+    Pane(width: .fill, height: .fill, grow: 0, inner: pad) {
+        Row(width: .fill, height: 32) {
+            Spacer()
+            ConflictLink(open: { inspecting = true; })
+            Spacer(width: 9)
+            IpTag(title: fc::tr(lang, status.ready ? "diag.ready" : "diag.offline"),
+                  state: status.ready ? .good : .warning)
+        }
+        Spacer(height: 13)
+        Hairline()
+        Spacer(height: 13)
+        ProbeControls(status: status, timeout_ms: timeout_ms, refresh: { refresh(); })
+        Spacer(height: 16)
+        if (status.busy) {
+            TracePlaceholder(glyph: fc::Glyph::pulse, title: "diag.working", note: "diag.correlating", waiting: true)
+        } else if (status.has_result) {
+            ProbeResult(status: status)
+        } else if (!status.ready) {
+            TracePlaceholder(glyph: fc::Glyph::server, title: "diag.startCore", note: "diag.manual")
+        } else {
+            TracePlaceholder(glyph: fc::Glyph::flask, title: "diag.wait", note: "diag.manual")
+        }
+        Spacer(height: 13)
+        Hairline()
+        Spacer(height: 11)
+        TraceNote(value: fc::tr(lang, "diag.scope"))
+        if (inspecting) {
+            ConflictDialog(retired: { inspecting = false; })
+        }
+    }
+}
+
+func trace_indices(count: Int, y: Float, viewport: Float) -> List<Int> {
+    std::vector<int> rows;
+    const int first = std::max(0, int(y / 62.f) - 2);
+    const int last = std::min(count, int((y + viewport) / 62.f) + 4);
+    for (int i = first; i < last; ++i) rows.push_back(i);
+    return rows;
+}
+
+@View TraceCell {
+    @Context dark: Bool = true
+    let top: String
+    let bottom: String
+    let accent: Bool = false
+    Column(width: 0, grow: 1, cross: .start, gap: 4) {
+        Label(value: trace_value(top), size: 13, weight: 600, color: accent ? blue(dark) : ink(dark))
+        Label(value: trace_value(bottom), size: 12, color: sub(dark))
+    }
+}
+
+@View TraceLine {
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    let item: fc::diag::Row
+    @Event inspect: () -> Void
+    Action(width: .fill, height: 58, pad_x: 12, gap: 9, start: true, radius: 9,
+           normal: glass_fill(dark, daffy_background, tone(dark, 0x1D2738, 0xF5F8FC)), run: { inspect(); }) {
+        TraceCell(top: item.host, bottom: item.process)
+        Column(width: 98, cross: .start, gap: 4) {
+            Label(value: trace_value(item.inbound), size: 13, weight: 500)
+            Label(value: trace_value(item.network) + " · " + trace_port(item.source_port), color: sub(dark), size: 12)
+        }
+        TraceCell(top: item.chain, bottom: item.rule, accent: true)
+        Icon(glyph: fc::Glyph::right, size: 14)
+    }
+}
+
+@View TraceList {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    @Context motion: Bool = true
+    let entries: List<fc::diag::Row>
+    @Event inspect: (fc::diag::Row) -> Void
+    @State bar: ScrollMetrics
+    node {
+        layout(width: .fill, height: 32, pad_left: 12, pad_right: 22)
+        linear(axis: .horizontal, gap: 9, cross: .center)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x202B3E, 0xEDF2FA)), radius: 7)
+        Column(width: 0, grow: 1, cross: .start) {
+            Label(value: fc::tr(lang, "diag.hostProcess"), size: 12.5, color: sub(dark))
+        }
+        Column(width: 98, cross: .start) {
+            Label(value: fc::tr(lang, "diag.inbound"), size: 12.5, color: sub(dark))
+        }
+        Column(width: 0, grow: 1, cross: .start) {
+            Label(value: fc::tr(lang, "diag.chainRule"), size: 12.5, color: sub(dark))
+        }
+        Spacer(width: 14)
+    }
+    Spacer(height: 6)
+    ScrollView(height: 0, grow: 1, chain: false, elastic: motion && bar.max_y > 0,
+               offset_y: bar.y, on_metrics: { (m) => bar = m; }) {
+        bars {
+            ScrollBar(metrics: bar, thickness: 4, track_color: clear(), thumb_color: tone(dark, 0x465671, 0xC1D0E7),
+                      on_seek: { (y) => bar.y = y; })
+        }
+        node {
+            layout(width: .fill, height: int(entries.size()) * 62, pad_right: 10)
+            stack(h: .stretch, v: .start)
+            for (i in trace_indices(int(entries.size()), bar.y, bar.viewport_height)) key(entries[i].id) {
+                node {
+                    layout(width: .fill, height: 58)
+                    stack(h: .stretch, v: .stretch)
+                    transform(translate_y: i * 62)
+                    transition(enabled: motion, translate_y: TweenSpec::ease_out(.18))
+                    TraceLine(item: entries[i], inspect: { inspect(entries[i]); })
+                }
+            }
+        }
+    }
+}
+
+@View TraceRows {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let entries: List<fc::diag::Row>
+    let ready: Bool
+    let valid: Bool
+    let filtered: Bool
+    let truncated: Bool
+    @State selected: std::optional<fc::diag::Row> = std::nullopt
+    Row(width: .fill, gap: 9, height: 30) {
+        SectionTitle(title: fc::tr(lang, "diag.active"), glyph: fc::Glyph::connections)
+        Label(value: valid ? std::to_string(entries.size()) : "—", size: 14, weight: 600, color: sub(dark))
+        Spacer()
+        if (truncated) { IpTag(title: fc::tr(lang, "diag.partial"), state: .warning) }
+        if (valid) { IpTag(title: fc::tr(lang, "diag.live")) }
+    }
+    Spacer(height: 10)
+    if (!ready) {
+        TracePlaceholder(glyph: fc::Glyph::server, title: "diag.startCore", note: "diag.onlyCore")
+    } else if (!valid) {
+        TracePlaceholder(glyph: fc::Glyph::connections, title: "diag.noFrame", note: "diag.retrying")
+    } else if (entries.empty()) {
+        TracePlaceholder(glyph: filtered ? fc::Glyph::search : fc::Glyph::connections,
+                         title: filtered ? "diag.noMatches" : "diag.empty", note: filtered ? "diag.change" : "diag.brief")
+    } else {
+        TraceList(entries: entries, inspect: { (v) => selected = v; })
+    }
+    if (selected.has_value()) {
+        TraceDialog(item: selected.value(), retired: { selected = std::nullopt; })
+    }
+}
+
+@View TracePage {
+    @Context lang: fc::Language = fc::Language::zh
+    let status: fc::diag::View
+    let pad: Float
+    let wide: Float
+    @State search: String = ""
+    Pane(width: .fill, height: .fill, grow: 0, inner: pad) {
+        Row(width: .fill, height: 32) {
+            Spacer()
+            FilterSearch(value: search, placeholder: fc::tr(lang, "diag.search"), wide: std::clamp(wide - 390.f, 188.f, 300.f),
+                         edit: { (v) => search = v; })
+        }
+        Spacer(height: 13)
+        Hairline()
+        Spacer(height: 12)
+        TraceRows(entries: status.filtered(search), ready: status.ready, valid: status.valid,
+                  filtered: !search.empty(), truncated: status.truncated)
+        Spacer(height: 10)
+        Hairline()
+        Spacer(height: 11)
+        TraceNote(value: fc::tr(lang, "diag.privacy"))
+    }
+}

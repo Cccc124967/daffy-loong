@@ -1,0 +1,120 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "config_dialog.jmn"
+import "overview.jmn"
+import cpp "config_demo.h"
+
+@View FakeIpSettings {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::mihomo::Profile
+    @Event change: (fc::mihomo::Profile) -> Void
+    @Event close: () -> Void
+    @State pool: std::optional<std::string> = std::nullopt
+    @State filters: std::optional<std::string> = std::nullopt
+    @State warning: String = ""
+    @State closing: Bool = false
+    ConfigDialog(max_width: 566, closing: closing, retired: { close(); }) {
+        header { SectionTitle(title: fc::tr(lang, "config.fakeip.title"), glyph: fc::Glyph::globe) }
+        Label(value: fc::tr(lang, "config.fakeip.help"), size: 13, color: sub(dark))
+        Column(width: .fill, gap: 7) {
+            Row(width: .fill, gap: 8) {
+                Label(value: fc::tr(lang, "config.fakeip.pool"), weight: 600, size: 13.5)
+                Label(value: "fake-ip-range", family: "Consolas", size: 12, color: sub(dark))
+            }
+            TextField(value: pool.value_or(profile.fake_ip_range), select_on_focus: true,
+                      autofocus: true, placeholder: "198.18.0.1/16",
+                      on_change: { (v) => pool = v; warning = ""; })
+        }
+        Column(width: .fill, gap: 7) {
+            Row(width: .fill, gap: 8) {
+                Label(value: fc::tr(lang, "config.fakeip.exclusions"), weight: 600, size: 13.5)
+                Label(value: "fake-ip-filter", family: "Consolas", size: 12, color: sub(dark))
+            }
+            TextArea(value: filters.value_or(fc::config_lines(profile.fake_ip_filter)),
+                     height: tight(window) ? 107 : 144, wrap: .none, placeholder: fc::tr(lang, "config.fakeip.hint"),
+                     on_change: { (v) => filters = v; warning = ""; })
+            Label(value: fc::tr(lang, "config.fakeip.exclusions_help"), size: 12.5, color: sub(dark))
+        }
+        footer {
+            if (!warning.empty()) {
+                Label(value: warning, size: 13, color: tone(dark, 0xFF997E, 0xBB4625))
+                Spacer(height: 10)
+            }
+            Row(width: .fill, height: 35, gap: 10) {
+                if (!profile.dns_enabled || !profile.fake_ip) {
+                    Label(value: fc::tr(lang, "config.fakeip.inactive"), size: 12.5, color: sub(dark))
+                }
+                Spacer()
+                Action(width: 74, height: 35, normal: tone(dark, 0x273348, 0xEDF2F9), run: { closing = true; }) {
+                    Label(value: fc::tr(lang, "config.action.cancel"), size: 13.5)
+                }
+                Action(width: 88, height: 35, normal: fc::rgb(0x3578EF), hover: fc::rgb(0x478AFF), run: {
+                    auto next = profile;
+                    if (pool) next.fake_ip_range = *pool;
+                    if (filters) next.fake_ip_filter = fc::config_entries(*filters);
+                    warning = fc::mihomo::validate(next);
+                    if (warning.empty()) { closing = true; change(next); }
+                }) {
+                    Label(value: fc::tr(lang, "config.action.save"), size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+                }
+            }
+        }
+    }
+}
+
+@View DnsMode {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let profile: fc::mihomo::Profile
+    let wide: Float
+    @Event change: (fc::mihomo::Profile) -> Void
+    @State form_id: Int = 0
+    @State editing: Bool = false
+    node {
+        layout(width: .fill, height: tight(window) ? 66 : 80, pad_x: wide < 620 ? 12 : 16)
+        linear(axis: .horizontal, gap: 12, cross: .center)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x1E293B, 0xF5F8FD)), radius: 10)
+        border(width: 1, radius: 10, color: glass_edge(dark, daffy_background, line_color(dark)))
+        Column(grow: 1, gap: 4, cross: .start) {
+            Row(gap: 4) {
+                Label(value: fc::tr(lang, "config.fakeip.mode"), size: 14, weight: 600)
+                HelpTip(topic: "dns")
+            }
+            Label(value: !profile.dns_enabled ? fc::tr(lang, "config.fakeip.disabled") :
+                         profile.fake_ip ? fc::tf(lang, "config.fakeip.range", profile.fake_ip_range) : fc::tr(lang, "config.fakeip.real"),
+                  size: 12.5, color: sub(dark))
+        }
+        node {
+            layout(width: 208, height: 36, pad: 3)
+            stack(h: .start, v: .center)
+            paint(color: glass_fill(dark, daffy_background, tone(dark, 0x101724, 0xE7EEF9)), radius: 9)
+            node {
+                layout(width: 101, height: 30)
+                paint(color: tone(dark, 0x2B446D, 0xFFFFFF), radius: 7)
+                shadow(color: fc::rgb(0x0A1C44, .12f), blur: 4, radius: 7)
+                transform(translate_x: profile.fake_ip ? 101.f : 0.f)
+                transition(enabled: motion, translate_x: TweenSpec::ease_out(.19))
+                hit_test(policy: .none)
+            }
+            Row(width: .fill, height: 30) {
+                ModeTab(title: "Redir-Host", active: !profile.fake_ip,
+                        choose: { auto next = profile; next.fake_ip = false; change(next); })
+                ModeTab(title: "Fake-IP", active: profile.fake_ip,
+                        choose: { auto next = profile; next.fake_ip = true; change(next); })
+            }
+        }
+        Action(height: 32, pad_x: 9, gap: 4, normal: tone(dark, 0x253C60, 0xE6F0FF), run: { editing = true; }) {
+            Label(value: fc::tr(lang, "config.fakeip.title"), size: 12.5, weight: 500, color: blue(dark))
+            Icon(glyph: fc::Glyph::right, size: 14, color: blue(dark))
+        }
+        if (editing) {
+            for (ticket in std::array{form_id}) key(ticket) {
+                FakeIpSettings(profile: profile, change: { (next) => change(next); }, close: { form_id = form_id + 1; editing = false; })
+            }
+        }
+    }
+}

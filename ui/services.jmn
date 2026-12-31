@@ -1,0 +1,108 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import cpp "service_model.h"
+import cpp "service_marks.h"
+
+@View ServiceIcon {
+    @Context dark: Bool = true
+    let site: Int
+    let size: Float
+    node {
+        layout(width: size, height: size)
+        stack(h: .center, v: .center)
+        if (site < 4) {
+            node {
+                layout(width: size, height: size)
+                image(source: fc::service_mark(site, dark), fit: .fill)
+            }
+        } else {
+            node {
+                layout(width: size, height: size)
+                stack(h: .center, v: .center)
+                paint(color: fc::rgb(fc::services[site].accent), radius: 7)
+                Label(value: std::string(1, fc::services[site].name[0]), family: "Segoe UI",
+                      color: fc::rgb(0xFFFFFF), size: 14, weight: 700)
+            }
+        }
+    }
+}
+
+@View ServiceTiming {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let result: fc::SpeedResult
+    if (result.waiting()) {
+        if (motion) { BusyIndicator(size: 15, color: blue(dark)) }
+        else { Label(value: fc::tr(lang, "home.checking"), size: 12, color: blue(dark)) }
+    } else if (result.success()) {
+        Label(value: result.label(lang), weight: 600, size: 13, family: "Segoe UI",
+              color: latency_color(dark, result.ms))
+    } else {
+        Label(value: result.label(lang), weight: 600, size: 12,
+              color: result.status == fc::SpeedStatus::idle ? blue(dark) : tone(dark, 0xFF9779, 0xBC4727))
+    }
+}
+
+@View ServiceSummary {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let home: fc::Home
+    let checks: fc::Checks
+    @Event test: (Int) -> Void
+    Column(width: .fill, height: .fill) {
+        for (site in std::array{0, 1, 2, 3}) key(site) {
+            if (site != 0) { HomeDivider() }
+            Row(width: .fill, grow: 1, gap: 9) {
+                ServiceIcon(site: site, size: 22)
+                Label(value: fc::services[site].name, weight: 500, size: 14, family: "Segoe UI")
+                Spacer()
+                Tooltip(text: fc::tr(lang, "speed.httpsTip")) {
+                    Label(value: "mihomo", size: 12, color: sub(dark))
+                }
+                Action(width: 72, height: tight(window) ? 31 : 36, run: { test(site); }) {
+                    ServiceTiming(result: checks.samples[site].result)
+                }
+            }
+        }
+    }
+}
+
+@View ServiceItem {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let site: Int
+    let result: fc::SpeedResult
+    @Event run: () -> Void
+    Action(width: .fill, height: tight(window) ? 60 : 66, gap: 11, pad_x: 13, radius: 10, start: true,
+           normal: glass_fill(dark, daffy_background, tone(dark, 0x1D293D, 0xF4F7FC)), run: { run(); }) {
+        ServiceIcon(site: site, size: 28)
+        Column(grow: 1, gap: 3) {
+            Label(value: fc::services[site].name, weight: 600, size: 14, family: "Segoe UI")
+            Label(value: fc::services[site].host, color: sub(dark), size: 12, family: "Segoe UI")
+        }
+        Tooltip(text: fc::tr(lang, "speed.httpsTip")) {
+            Label(value: "mihomo", size: 12, color: sub(dark))
+        }
+        Row(width: 70, main: .end) { ServiceTiming(result: result) }
+        Icon(glyph: fc::Glyph::reload, size: 15)
+    }
+}
+
+@View ServiceDetails {
+    let home: fc::Home
+    let checks: fc::Checks
+    let wide: Float
+    let category: Int
+    @Event test: (Int) -> Void
+    @State bar: ScrollMetrics
+
+    DetailGrid(columns: wide >= 815 ? 2 : 1, row_gap: 9, bar: bar, change: { (m) => bar = m; }) {
+        for (site in fc::service_indices(category)) key(site) {
+            ServiceItem(site: site, result: checks.samples[site].result,
+                        run: { test(site); })
+        }
+    }
+}

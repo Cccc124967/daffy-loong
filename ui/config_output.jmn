@@ -1,0 +1,263 @@
+import "std"
+import cpp "i18n.h"
+import cpp "title_feedback.h"
+import "base.jmn"
+import cpp "config_demo.h"
+import cpp "yaml_apply.h"
+import "yaml_editor.jmn"
+
+@View CopyYaml {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let yaml: String
+    @State copied: Int = 0
+    @State clicks: Int = 0
+    Action(height: 30, pad_x: 8, gap: 5, normal: tone(dark, 0x22385B, 0xE6F0FF),
+           run: {
+               copied = !yaml.empty() && window.set_clipboard_text(yaml) ? 1 : -1;
+               feedback.copied(copied == 1);
+               clicks = clicks + 1;
+           }) {
+        node {
+            timer(enabled: copied != 0, restart: clicks, delay_ms: 1500, on_timeout: { copied = 0; })
+            Icon(glyph: copied == 1 ? fc::Glyph::check : copied == -1 ? fc::Glyph::close : fc::Glyph::copy,
+                 size: 15, color: copied == 1 ? green(dark) : blue(dark))
+        }
+        Label(value: copied == 1 ? fc::tr(lang, "config.yaml.copied") : copied == -1 ? fc::tr(lang, "config.yaml.copy_failed") : fc::tr(lang, "config.yaml.copy"), size: 12.5,
+              color: copied == 1 ? green(dark) : blue(dark), weight: 500)
+    }
+}
+
+@View YamlRow {
+    @Context dark: Bool = true
+    let item: fc::YamlLine
+    let sizes: fc::ConfigLayout
+    Row(width: .fill, height: sizes.line) {
+        Column(width: sizes.compact ? 19 : 24, cross: .end) {
+            Label(value: std::to_string(item.number), family: "Consolas", size: 12, color: tone(dark, 0x7589A7, 0x7486A5))
+        }
+        Spacer(width: sizes.compact ? 10 : 16)
+        Label(value: item.prefix, family: "Consolas", size: sizes.compact ? 12 : 13.5,
+              color: tone(dark, 0x89C4FF, 0x1C5EBC))
+        Spacer(width: item.value.empty() ? 0 : sizes.compact ? 6 : 7)
+        Column(grow: 1, cross: .start) {
+            Tooltip(text: item.prefix.size() + item.value.size() > 24 ? item.prefix + item.value : "") {
+                Label(value: item.value, family: "Consolas", size: sizes.compact ? 12 : 13.5,
+                      color: item.literal() ? tone(dark, 0xF8C184, 0xA44F18) : tone(dark, 0x72DBC0, 0x08795C))
+            }
+        }
+    }
+}
+
+@View ConfigPreview {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let yaml: String
+    let sizes: fc::ConfigLayout
+    Pane(width: sizes.right, height: .fill, grow: 0, inner: sizes.pad) {
+        Row(width: .fill, height: 32) {
+            SectionTitle(title: fc::tr(lang, "config.yaml.preview"), glyph: fc::Glyph::file)
+            Spacer()
+            CopyYaml(yaml: yaml)
+        }
+        Spacer(height: tight(window) ? 8 : 12)
+        node {
+            layout(width: .fill, grow: 1, pad_y: 10, pad_x: sizes.compact ? 7 : 12)
+            linear(axis: .vertical, cross: .stretch)
+            paint(color: glass_fill(dark, daffy_background, tone(dark, 0x111927, 0xF5F8FD)), radius: 9)
+            border(color: glass_edge(dark, daffy_background, line_color(dark)), width: 1, radius: 9)
+            clip(enabled: true, radius: 9)
+            for (line in fc::yaml_excerpt(yaml, sizes.lines)) key(line.number) {
+                YamlRow(item: line, sizes: sizes)
+            }
+        }
+    }
+}
+
+@View YamlSection {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let source: String
+    @Event edit: () -> Void
+    Column(width: .fill, height: .fill, gap: tight(window) ? 8 : 12, cross: .stretch) {
+        Row(width: .fill, height: 32, gap: 10) {
+            SectionTitle(title: fc::tr(lang, "yaml.section"), glyph: fc::Glyph::file)
+            Column(width: 0, grow: 1, cross: .start) {
+                Tooltip(text: fc::tr(lang, "yaml.section_hint")) {
+                    Label(value: fc::tr(lang, "yaml.section_hint"), color: sub(dark), size: 12.5)
+                }
+            }
+            Action(height: 30, pad_x: 10, gap: 5, normal: tone(dark, 0x22385B, 0xE6F0FF), run: { edit(); }) {
+                Icon(glyph: fc::Glyph::type, size: 15, color: blue(dark))
+                Label(value: fc::tr(lang, "yaml.edit_full"), color: blue(dark), size: 12.5, weight: 500)
+            }
+        }
+        YamlEditor(value: source, editing: false, change: { (v) => (void)v; })
+    }
+}
+
+@View SaveYaml {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context motion: Bool = true
+    @Context font_scale: Float = 1
+    let shown: Bool
+    let enabled: Bool
+    let running: Bool
+    @Event run: () -> Void
+    node {
+        // Reserve the label's width so it never turns into an ellipsis mid-tween.
+        layout(width: 36.f + 101.f * font_scale, height: 32)
+        stack(h: .end, v: .center)
+        input(enabled: enabled && shown)
+        hit_test(policy: shown ? .passthrough : .none)
+        layer(opacity: shown ? 1.f : 0.f)
+        transform(translate_x: shown ? 0.f : 6.f, translate_y: shown ? 0.f : 5.f, scale_x: shown ? 1.f : .90f,
+                  scale_y: shown ? 1.f : .90f, pivot_x: 1, pivot_y: .5)
+        transition(enabled: motion, translate_y: TweenSpec::ease_out(.22),
+                   opacity: TweenSpec::ease_out(.17), translate_x: TweenSpec::ease_out(.22),
+                   scale_x: TweenSpec::ease_out(.20), scale_y: TweenSpec::ease_out(.20))
+        Tooltip(text: fc::tr(lang, running ? "yaml.apply_tip" : "yaml.save_tip")) {
+            Action(height: 30, pad_x: 10, gap: 5, normal: fc::rgb(0x286DED),
+                   hover: fc::rgb(0x407FF5), press: fc::rgb(0x1B59C6),
+                   run: { if (enabled && shown) run(); }) {
+                Icon(glyph: fc::Glyph::check, size: 15, color: fc::rgb(0xFFFFFF))
+                Label(value: fc::tr(lang, running ? "yaml.apply" : "yaml.save_local"), size: 12.5, weight: 600, color: fc::rgb(0xFFFFFF))
+            }
+        }
+    }
+}
+
+@View YamlToolbar {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let text_value: String
+    let editing: Bool
+    let dirty: Bool
+    let busy: Bool
+    let running: Bool
+    let saved: Bool
+    let compact: Bool
+    @Event toggle: () -> Void
+    @Event apply: () -> Void
+    Row(width: .fill, height: 32) {
+        SectionTitle(title: fc::tr(lang, "config.yaml.full"), glyph: fc::Glyph::file)
+        Spacer(width: 10)
+        Label(value: compact && saved && !editing ? fc::tr(lang, "yaml.saved") :
+                     editing || compact ? fc::tf(lang, "yaml.lines", fc::yaml_line_count(text_value)) :
+                     fc::tf(lang, "config.yaml.lines", fc::yaml_line_count(text_value)),
+              size: 12, color: compact && saved && !editing ? green(dark) : sub(dark))
+        if (!compact && (editing || saved)) {
+            Spacer(width: 8)
+            Label(value: fc::tr(lang, dirty ? "yaml.changed" : editing ? "yaml.editing" : "yaml.saved"),
+                  size: 12, color: dirty ? tone(dark, 0xF7C283, 0xA75B08) : editing ? blue(dark) : green(dark))
+        }
+        Spacer()
+        SaveYaml(shown: dirty && !busy, enabled: !busy, running: running, run: { apply(); })
+        Spacer(width: 7)
+        Tooltip(text: dirty ? fc::tr(lang, "yaml.discard_tip") : "") {
+            Action(height: 30, pad_x: 8, gap: 5, normal: tone(dark, 0x22385B, 0xE6F0FF),
+                   run: { if (!busy) toggle(); }) {
+                Icon(glyph: editing ? fc::Glyph::close : fc::Glyph::type, size: 15, color: blue(dark))
+                Label(value: fc::tr(lang, dirty ? "yaml.discard" : editing ? "yaml.exit" : "yaml.edit"),
+                      size: 12.5, weight: 500, color: blue(dark))
+            }
+        }
+        Spacer(width: 7)
+        CopyYaml(yaml: text_value)
+    }
+}
+
+@View YamlMessage {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let issue: String
+    let running: Bool
+    let busy: Bool
+    let dirty: Bool
+    let saved: Bool
+    let share_lan: Bool
+    @Event load: () -> Void
+    @Event save_local: () -> Void
+    @Event apply: () -> Void
+    Row(width: .fill, height: 30, gap: 6) {
+        Icon(glyph: fc::Glyph::info, size: 14, color: issue.empty() ? sub(dark) : tone(dark, 0xFF997E, 0xB63535))
+        Column(width: 0, grow: 1, cross: .start) {
+            Tooltip(text: issue.empty() ? fc::tr(lang, running ? "yaml.live_tip" : "yaml.local_hint") : issue) {
+                Label(value: busy ? fc::tr(lang, "yaml.pending") : !issue.empty() ? issue :
+                             fc::tr(lang, running ? "yaml.live_tip" : "yaml.local_hint"),
+                      size: 12.5, color: !issue.empty() ? tone(dark, 0xFF997E, 0xB63535) :
+                                         running ? tone(dark, 0xF7C283, 0xA75B08) : sub(dark))
+            }
+        }
+        if (!busy && running) {
+            if (dirty) {
+                Tooltip(text: fc::tr(lang, "yaml.save_tip")) {
+                    Action(height: 27, gap: 5, pad_x: 7, normal: tone(dark, 0x22385B, 0xE6F0FF), run: { save_local(); }) {
+                        Icon(glyph: fc::Glyph::file, size: 14, color: blue(dark))
+                        Label(value: fc::tr(lang, "yaml.save_local"), color: blue(dark), size: 12.5)
+                    }
+                }
+            } else {
+                Action(height: 27, gap: 5, pad_x: 6, run: { load(); }) {
+                    Icon(glyph: fc::Glyph::chip, size: 14, color: blue(dark))
+                    Label(value: fc::tr(lang, "yaml.source"), color: blue(dark), size: 12.5)
+                }
+                if (saved && share_lan) {
+                    Tooltip(text: fc::tr(lang, "yaml.apply_tip")) {
+                        Action(height: 27, gap: 5, pad_x: 7, normal: tone(dark, 0x493225, 0xFFF1DF), run: { apply(); }) {
+                            Icon(glyph: fc::Glyph::connections, size: 14, color: tone(dark, 0xFFBC84, 0x99440D))
+                            Label(value: fc::tr(lang, "config.lan.apply"), color: tone(dark, 0xFFBC84, 0x99440D), size: 12.5)
+                        }
+                    }
+                } else if (saved) {
+                    Tooltip(text: fc::tr(lang, "yaml.apply_tip")) {
+                        Action(height: 27, gap: 5, pad_x: 7, normal: tone(dark, 0x22385B, 0xE6F0FF), run: { apply(); }) {
+                            Icon(glyph: fc::Glyph::reload, size: 14, color: blue(dark))
+                            Label(value: fc::tr(lang, "yaml.apply_saved"), color: blue(dark), size: 12.5)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View YamlFull {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context engine: fc::DesktopCoreView = fc::DesktopCoreView{}
+    let demo: fc::ConfigDemo
+    let sizes: fc::ConfigLayout
+    let draft: fc::YamlDraft
+    let busy: Bool
+    @Event edit: (fc::YamlDraft) -> Void
+    @Event apply: (Bool) -> Void
+    @Event load: () -> Void
+    @Event save_local: () -> Void
+    Pane(width: sizes.content + 2 * sizes.pad, height: .fill, grow: 0, inner: sizes.pad) {
+        YamlToolbar(text_value: draft.editing ? draft.text : demo.yaml, editing: draft.editing,
+                    compact: sizes.compact, dirty: draft.dirty(demo), saved: demo.stored() && !demo.modified(),
+                    busy: busy, running: engine.running && !demo.invalid_file(),
+                    toggle: { edit(draft.editing ? fc::YamlDraft{} : fc::YamlDraft::begin(demo)); },
+                    apply: { if (demo.can_repair()) save_local(); else apply(engine.running); })
+        Spacer(height: tight(window) ? 8 : 12)
+        YamlEditor(value: draft.editing ? draft.text : demo.yaml, editing: draft.editing && !busy,
+                   change: { (v) =>
+                       if (!draft.editing || busy) return;
+                       auto next = draft;
+                       next.text = v;
+                       next.issue.clear();
+                       edit(next);
+                   })
+        if (draft.editing || demo.invalid_file()) {
+            YamlMessage(issue: draft.stale(demo) ? fc::tr(lang, "yaml.stale") :
+                               !draft.issue.empty() ? draft.issue :
+                               demo.can_repair() ? fc::tr(lang, draft.editing ? "yaml.repair_save" : "yaml.repair_hint") : "",
+                        dirty: draft.dirty(demo), saved: demo.stored() && !demo.modified(), share_lan: demo.profile().allow_lan, busy: busy,
+                        running: draft.editing && engine.running && !demo.invalid_file(), load: { load(); },
+                        apply: { apply(true); }, save_local: { save_local(); })
+        }
+    }
+}

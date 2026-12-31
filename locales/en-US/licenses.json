@@ -1,0 +1,13 @@
+{
+  "licenses.title": "Third-party licenses",
+  "licenses.summary": "mihomo, libyaml, flag-icons and JMN dependencies",
+  "licenses.libyaml": "libyaml parses YAML for the configuration editor.",
+  "licenses.open": "View all ({})",
+  "licenses.mihomo": "This license applies to the separately installed mihomo core.",
+  "licenses.flags": "Country and region flags come from flag-icons 7.9.0.",
+  "licenses.sdk": "The JMN {} SDK includes this notice for the selected component.",
+  "licenses.copy": "Copy text",
+  "licenses.copied": "Copied",
+  "licenses.copyFailed": "Copy failed",
+  "licenses.missing": "Could not read the embedded license."
+}

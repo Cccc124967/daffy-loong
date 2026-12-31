@@ -1,0 +1,17 @@
+{
+  "mcpSession.off": "会话已关闭",
+  "mcpSession.failed": "无法开启 MCP 会话，请检查是否已有其他会话",
+  "mcpSession.ended": "客户端已退出或配对超时，授权已失效",
+  "mcpSession.listening": "等待客户端连接 · 2 分钟内完成配对",
+  "mcpSession.pair": "请在设置的 MCP 页面核对连接请求",
+  "mcpSession.pairing": "正在建立连接",
+  "mcpSession.pending": "MCP 有操作待审核，请前往设置查看",
+  "mcpSession.connected": "已连接 · 仅本次会话有效",
+  "mcpSession.denied": "已拒绝本次请求",
+  "mcpSession.stale": "MCP 申请已过期或内容有变，请重新申请",
+  "mcpSession.blocked": "线路暂不可修改，请先完成编辑、同步或解除网络保护，再重新申请",
+  "mcpSession.unknown": "线路写入结果未确认，请核对线路和备份，勿重复提交",
+  "mcpSession.rejected": "操作未受理，请核对当前状态",
+  "mcpSession.applied": "已保存线路",
+  "mcpSession.submitted": "已提交内核任务，请在内核管理查看进度"
+}

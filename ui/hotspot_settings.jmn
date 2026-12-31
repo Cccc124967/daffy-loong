@@ -1,0 +1,198 @@
+import "std"
+import cpp "i18n.h"
+import cpp "title_feedback.h"
+import "base.jmn"
+import "config_dialog.jmn"
+import cpp "hotspot_settings.h"
+import cpp "network_settings.h"
+
+@View HotspotFields {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let draft: fc::HotspotDraft
+    let warning: String
+    @Event revise: (fc::HotspotDraft) -> Void
+    @State reveal: Bool = false
+    @State focus_password: Int = 0
+
+    Column(width: .fill, gap: 10) {
+        Row(width: .fill, gap: 16, cross: .start) {
+            Column(width: 0, grow: 1, gap: 5) {
+                Row(width: .fill, height: 26) {
+                    Label(value: fc::tr(lang, "settings.hotspot.ssid"), weight: 600)
+                    Spacer()
+                    Label(value: fc::tf(lang, "settings.hotspot.bytes", draft.ssid.size()), size: 12,
+                          color: draft.ssid.size() > 32 ? tone(dark, 0xFF997E, 0xBB4625) : sub(dark))
+                }
+                TextField(value: draft.ssid, enabled: draft.readable, placeholder: fc::tr(lang, "settings.hotspot.nameHint"), clearable: true,
+                          on_change: { (v) => auto next = draft; next.ssid = v; revise(next); },
+                          on_submit: { (v) => focus_password = focus_password + 1; })
+            }
+            Column(width: 0, grow: 1, gap: 5) {
+                Row(width: .fill, height: 26) {
+                    Label(value: fc::tr(lang, "settings.hotspot.password"), weight: 600)
+                    Spacer()
+                    if (draft.readable) {
+                        Action(height: 26, pad_x: 6, run: { reveal = !reveal; }) {
+                            Label(value: reveal ? fc::tr(lang, "settings.hotspot.hide") : fc::tr(lang, "settings.hotspot.show"), size: 12.5, color: blue(dark))
+                        }
+                    }
+                }
+                TextField(value: draft.passphrase, enabled: draft.readable, secure: !reveal, clearable: true,
+                          placeholder: fc::tr(lang, "settings.hotspot.passwordHint"), focus_request: focus_password,
+                          on_change: { (v) => auto next = draft; next.passphrase = v; revise(next); })
+            }
+        }
+        // Reuse the hint line so a validation error never moves the inputs or Save.
+        Row(width: .fill, height: 18, gap: 7) {
+            if (!warning.empty()) {
+                Icon(glyph: fc::Glyph::info, size: 15, color: tone(dark, 0xFF997E, 0xBB4625))
+                Label(value: warning, size: 12.5, color: tone(dark, 0xFF997E, 0xBB4625))
+            } else {
+                Icon(glyph: fc::Glyph::shield, size: 15, color: sub(dark))
+                Label(value: fc::tr(lang, "settings.hotspot.encryption"), size: 12.5, color: sub(dark))
+            }
+        }
+    }
+}
+
+func hotspot_addresses(lang: fc::Language, device: fc::hotspot::Client) -> String {
+    std::string text;
+    for (const auto& address : device.addresses) {
+        if (!text.empty()) text += " · ";
+        text += address;
+    }
+    return text.empty() ? fc::tr(lang, "settings.hotspot.noIp") : text;
+}
+
+@View HotspotDevice {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let device: fc::hotspot::Client
+    let index: Int
+    @State entered: Bool = false
+    node {
+        layout(width: .fill, height: 48, pad_x: 14)
+        linear(axis: .horizontal, cross: .center, gap: 12)
+        timer(enabled: motion && !entered, delay_ms: 85 + index * 55, on_timeout: { entered = true; })
+        layer(opacity: !motion || entered ? 1.f : 0.f)
+        transform(translate_y: !motion || entered ? 0.f : 13.f)
+        transition(enabled: motion, opacity: TweenSpec::ease_out(.20), translate_y: SpringSpec{380.f, 33.f})
+        paint(color: tone(dark, 0x1E293B, 0xF4F7FD), radius: 9)
+        Icon(glyph: fc::Glyph::monitor, size: 18, color: blue(dark))
+        Column(width: 0, grow: 1, cross: .start) {
+            Tooltip(text: hotspot_addresses(lang, device)) {
+                Label(value: hotspot_addresses(lang, device), family: "Consolas", size: 14, weight: 600)
+            }
+        }
+        Row(width: 220, gap: 9) {
+            Label(value: "MAC", size: 12, color: sub(dark))
+            Label(value: device.mac, family: "Consolas", size: 13, color: sub(dark))
+        }
+        Row(gap: 6) {
+            node { layout(width: 6, height: 6) paint(color: green(dark), radius: 3) }
+            Label(value: fc::tr(lang, "settings.hotspot.online"), size: 12.5, color: green(dark))
+        }
+    }
+}
+
+@View HotspotDevices {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let net: fc::NetworkSettings
+    Column(width: .fill, gap: 8) {
+        Row(width: .fill, height: 28) {
+            Label(value: fc::tr(lang, "settings.hotspot.devices"), weight: 600)
+            Spacer()
+            if (net.sharing && !net.cleanup_pending && (net.devices_available || net.clients)) {
+                Label(value: fc::tf(lang, "settings.hotspot.count", std::to_string(std::max(int(net.clients), int(net.devices.size()))) + (net.max_clients ? " / " + std::to_string(net.max_clients) : "")),
+                      size: 13, color: sub(dark))
+            }
+        }
+        if (net.cleanup_pending || !net.sharing || !net.devices_available || net.devices.empty()) {
+            node {
+                layout(width: .fill, height: 104)
+                linear(axis: .vertical, main: .center, cross: .center, gap: 10)
+                paint(color: tone(dark, 0x1E293B, 0xF4F7FD), radius: 10)
+                Icon(glyph: fc::Glyph::connections, size: 23, color: sub(dark))
+                Label(value: net.cleanup_pending ? fc::tr(lang, "settings.hotspot.cleanupHint") :
+                             net.busy ? fc::tr(lang, "settings.network.checking") :
+                             !net.sharing ? (net.tun ? fc::tr(lang, "settings.hotspot.start") : fc::tr(lang, "settings.hotspot.requireTun")) :
+                             !net.devices_available || net.clients ? fc::tr(lang, "settings.hotspot.devicesUnknown") : fc::tr(lang, "settings.hotspot.empty"),
+                      size: 13, color: sub(dark))
+            }
+        } else {
+            for (i in option_indices(int(net.devices.size()))) key(net.devices[i].mac) {
+                HotspotDevice(device: net.devices[i], index: i)
+            }
+        }
+    }
+}
+
+@View HotspotSettings {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let net: fc::NetworkSettings
+    @Event retired: () -> Void
+    @State draft: fc::HotspotDraft = fc::load_hotspot()
+    @State closing: Bool = false
+    @State warning: String = ""
+    ConfigDialog(max_width: 608, gap: 15, closing: closing, retired: { retired(); }) {
+        header {
+            Row(width: .fill, height: 28) {
+                SectionTitle(title: fc::tr(lang, "settings.hotspot"), glyph: fc::Glyph::signal)
+                Spacer()
+                node {
+                    layout(height: 25, pad_x: 10)
+                    stack(h: .center, v: .center)
+                    paint(color: net.cleanup_pending ? tone(dark, 0x493522, 0xFFF2DC) :
+                                 net.sharing && !net.busy ? tone(dark, 0x203A39, 0xE0F7F1) : tone(dark, 0x28354B, 0xEDF2F9), radius: 7)
+                    Label(value: net.cleanup_pending ? fc::tr(lang, "settings.hotspot.cleanupStatus") :
+                                 net.busy ? fc::tr(lang, "settings.network.switching") :
+                                 net.sharing ? fc::tr(lang, "settings.hotspot.on") : fc::tr(lang, "settings.hotspot.off"),
+                          weight: 500, size: 12.5, color: net.cleanup_pending ? tone(dark, 0xFFC169, 0xAB6011) :
+                                 net.sharing && !net.busy ? green(dark) : sub(dark))
+                }
+            }
+        }
+        node {
+            layout(width: .fill, pad_x: 14, pad_y: 11)
+            linear(axis: .vertical, cross: .stretch, gap: 5)
+            paint(color: tone(dark, 0x1E293B, 0xF4F7FD), radius: 9)
+            node {
+                layout(width: .fill)
+                text(content: fc::tr(lang, "settings.hotspot.instructions"), size: 13 * font_scale, wrap: .word, color: ink(dark))
+            }
+            node {
+                layout(width: .fill)
+                text(content: fc::tr(lang, "settings.hotspot.rules"), size: 12.5 * font_scale, wrap: .word, color: sub(dark))
+            }
+        }
+        HotspotFields(draft: draft, warning: draft.readable ? warning : fc::tr(lang, "settings.hotspot.unreadable"),
+                      revise: { (next) => draft = next; warning = ""; })
+        Hairline()
+        HotspotDevices(net: net)
+        footer {
+            Row(width: .fill, height: 35, gap: 10) {
+                Label(value: net.sharing || net.cleanup_pending ? fc::tr(lang, "settings.hotspot.next") : fc::tr(lang, "settings.hotspot.switch"),
+                      color: sub(dark), size: 12.5)
+                Spacer()
+                Action(width: 74, height: 35, normal: tone(dark, 0x273348, 0xEDF2F9), run: { closing = true; }) {
+                    Label(value: fc::tr(lang, "settings.cancel"), size: 13.5)
+                }
+                if (draft.readable) {
+                    Action(width: 88, height: 35, normal: fc::rgb(0x3578EF), hover: fc::rgb(0x478AFF), run: {
+                        warning = fc::save_hotspot(draft);
+                        feedback.saved(warning.empty());
+                        if (warning.empty()) closing = true;
+                    }) {
+                        Label(value: fc::tr(lang, "settings.save"), size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+                    }
+                }
+            }
+        }
+    }
+}

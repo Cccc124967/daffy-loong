@@ -1,0 +1,208 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import "overview.jmn"
+import "node_tools.jmn"
+import cpp "node_view.h"
+
+@View NodeRow {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let item: fc::Endpoint
+    let selected: Bool
+    let clear_row: Bool = false
+    let result: fc::SpeedResult
+    let tall: Float
+    @Event choose: () -> Void
+    @Event manage: () -> Void
+
+    Row(width: .fill, height: tall, gap: 5) {
+      Action(width: 0, grow: 1, height: tall, pad_x: 14, gap: 15, start: true, radius: 9,
+           normal: clear_row ? (selected ? fc::rgb(0x548FFE, .22f) : clear()) :
+                   selected ? tone(dark, 0x203656, 0xE6F0FF) : panel_bg(dark),
+           hover: clear_row ? fc::rgb(0x548FFE, selected ? .34f : .14f) :
+                  selected ? tone(dark, 0x273F63, 0xD6E7FF) : tone(dark, 0x202B3E, 0xF2F6FC), run: { choose(); }) {
+        if (fc::has_flag(item.code)) {
+            node {
+                layout(width: 32, height: 24)
+                image(source: fc::flag(item.code), fit: .fill, radius: 4)
+                border(color: fc::rgb(dark ? 0xF3F7FF : 0x1E3761, 0.12f), width: 1, radius: 4)
+            }
+        } else {
+            Row(width: 32, height: 24, main: .center) { Icon(glyph: fc::Glyph::globe, size: 19, color: sub(dark)) }
+        }
+        Column(grow: 1) {
+            Label(value: fc::endpoint_label(lang, item), size: 14.5, weight: selected ? 600 : 500,
+                  color: selected ? tone(dark, 0xACCDFF, 0x1C5FBF) : ink(dark))
+        }
+        Row(width: std::min(210.f, window.width() * .15f)) {
+            Tooltip(text: fc::local_details(item)) {
+                Label(value: item.protocol, color: sub(dark), size: 13)
+            }
+        }
+        Row(width: 92) {
+            if (result.success()) {
+                Latency(delay: result.ms, color: latency_color(dark, result.ms))
+            } else {
+                Label(value: result.status == fc::SpeedStatus::idle ? "—" : result.label(lang), size: 12,
+                      color: result.waiting() ? blue(dark) : result.status == fc::SpeedStatus::timeout ||
+                             result.status == fc::SpeedStatus::failed ? tone(dark, 0xFF9779, 0xBC4727) : sub(dark))
+            }
+        }
+        node {
+            layout(width: 18, height: 18)
+            paint(color: selected ? fc::rgb(0x488DFF) : clear(), radius: 9)
+            border(color: selected ? clear() : tone(dark, 0x46546C, 0xC0CDE0), width: 1.5, radius: 9)
+            stack(h: .center, v: .center)
+            if (selected) { Icon(glyph: fc::Glyph::check, color: fc::rgb(0xFFFFFF), size: 13) }
+        }
+      }
+      if (item.source == fc::local_source) {
+          Tooltip(text: fc::tr(lang, "home.node.edit")) {
+              Action(width: 34, height: 34, run: { manage(); }) {
+                  Icon(glyph: fc::Glyph::sliders, size: 17, color: blue(dark))
+              }
+          }
+      }
+    }
+}
+
+@View SourceList {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    @Context motion: Bool = true
+    let directory: fc::NodeDirectory
+    let source: Int
+    let selection: String
+    let sweep: fc::NodeSweep
+    let sorted: Bool
+    let empty_flying: Bool = false
+    let row_height: Float
+    @Event manage: (fc::Endpoint) -> Void
+    @Event choose: (String) -> Void
+    @Event add: () -> Void
+    @State bar: ScrollMetrics
+    @State measured_row: Float = 0
+    @State order: Int = -1
+    @State crossing: Bool = false
+
+    if (directory.profile(source).needs_link()) {
+        Column(width: .fill, height: .fill, main: .center, cross: .center, gap: 14) {
+            node {
+                layout(width: 56, height: 56)
+                stack(h: .center, v: .center)
+                paint(color: tone(dark, 0x183D3B, 0xE1F7EF), radius: 17)
+                Icon(glyph: fc::Glyph::down, size: 28, color: green(dark))
+            }
+            Label(value: directory.profile(source).name, size: 16, weight: 600)
+            Label(value: fc::tr(lang, "feed.unlinkedHint"), size: 13, color: sub(dark))
+            Action(height: 36, pad_x: 18, gap: 7, normal: fc::rgb(0x3578EF),
+                   hover: fc::rgb(0x478AFF), press: fc::rgb(0x2867CB), run: { add(); }) {
+                Icon(glyph: fc::Glyph::globe, size: 16, color: fc::rgb(0xFFFFFF))
+                Label(value: fc::tr(lang, "feed.complete"), size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+            }
+        }
+    } else if (directory.count(source) == 0) {
+        Column(width: .fill, height: .fill, main: .center, cross: .center, gap: 12) {
+            node {
+                layout(width: 56, height: 56)
+                stack(h: .center, v: .center)
+                paint(color: tone(dark, 0x203658, 0xECF3FF), radius: 17)
+                Icon(glyph: fc::Glyph::monitor, size: 27, color: blue(dark))
+            }
+            Row(height: 24, main: .center) {
+                Label(value: fc::tr(lang, "home.node.localEmpty"), size: 15, weight: 600)
+            }
+            Row(width: 96, height: tight(window) ? 69 : 77) {
+                NodeTool(kind: .add, small: false, flying: empty_flying, run: { add(); })
+            }
+        }
+    } else {
+        ScrollView(height: .fill, chain: false, elastic: motion, offset_y: bar.y, on_metrics: { (m) => bar = m; }) {
+            bars {
+                ScrollBar(metrics: bar, thickness: 5, track_color: clear(),
+                          thumb_color: tone(dark, 0x465671, 0xC1D0E7), on_seek: { (y) => bar.y = y; })
+            }
+            // Keep the scroll range fixed during a sort. Each endpoint keeps
+            // its view and spring velocity when its destination changes.
+            node {
+                layout(width: .fill, height: directory.count(source) * (row_height + 3) - 3,
+                       pad_right: bar.max_y > 0 ? 10 : 0, on_resize: { (w,h) => measured_row = row_height; })
+                stack(h: .stretch, v: .start)
+                timer(enabled: crossing, restart: order + 1, delay_ms: 510, on_timeout: { crossing = false; })
+                node {
+                    timer(enabled: order != int(sorted), delay_ms: 0, on_timeout: {
+                        crossing = motion && order >= 0;
+                        order = int(sorted);
+                    })
+                }
+                for (entry in directory.rows(source, sorted, crossing, selection, sweep,
+                                             bar.y, bar.viewport_height, row_height + 3)) key(entry.endpoint.id) {
+                    node {
+                        layout(width: .fill, height: row_height)
+                        stack(h: .stretch, v: .stretch)
+                        transform(translate_y: entry.row * (row_height + 3))
+                        transition(enabled: motion && measured_row == row_height, translate_y: SpringSpec::smooth())
+                        NodeRow(item: entry.endpoint, selected: selection == entry.endpoint.id, tall: row_height,
+                                clear_row: daffy_background && !crossing,
+                                result: sweep.result(entry.endpoint, directory.revision, entry.https),
+                                choose: { choose(entry.endpoint.id); }, manage: { manage(entry.endpoint); })
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Keep the tab strip and sorting controls still. Keyed page shells sit to the
+// left or right so the outgoing and incoming lists travel together.
+@View SourcePages {
+    @Context motion: Bool = true
+    let directory: fc::NodeDirectory
+    let source: Int
+    let selection: String
+    let sweep: fc::NodeSweep
+    let sorted: Bool
+    let empty_flying: Bool = false
+    @Event choose: (String) -> Void
+    @Event manage: (fc::Endpoint) -> Void
+    @Event add: () -> Void
+    @State current: Int = -1
+    @State previous: Int = -1
+    @State revision: Int = 0
+    @State distance: Float = 0
+    let tall: Float
+    node {
+        layout(width: .fill, height: tall, on_resize: { (w,h) => distance = w + 14; })
+        stack(h: .stretch, v: .stretch)
+        clip(enabled: true)
+        node {
+            timer(enabled: current != source && (current == previous || previous == source || !motion), delay_ms: 0,
+                  on_timeout: {
+                      previous = !motion || current < 0 ? source : current;
+                      current = source;
+                      revision = revision + 1;
+                  })
+        }
+        timer(enabled: current != previous, restart: revision, delay_ms: 355, on_timeout: { previous = current; })
+        for (id in directory.all) key(id) {
+            node {
+                layout(width: .fill, height: .fill)
+                stack(h: .stretch, v: .stretch)
+                transform(translate_x: id == current ? 0.f : fc::source_order(id) < fc::source_order(current) ? -distance : distance)
+                transition(enabled: motion && current != previous && (id == current || id == previous),
+                           translate_x: TweenSpec::bezier(0.34, 0.18f, 0.80f, 0.24f, 1.f))
+                input(enabled: id == current && current == source)
+                hit_test(policy: id == current && current == source ? .passthrough : .none)
+                if (id == current || id == previous) {
+                    SourceList(directory: directory, source: id, selection: selection, sorted: sorted, sweep: sweep,
+                               empty_flying: empty_flying,
+                               row_height: std::clamp(std::floor((tall + 3) / 9) - 3.f, 44.f, 64.f),
+                               choose: { (endpoint) => choose(endpoint); }, add: { add(); },
+                               manage: { (entry) => manage(entry); })
+                }
+            }
+        }
+    }
+}

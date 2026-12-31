@@ -1,0 +1,20 @@
+{
+  "mac.motion": "动效",
+  "mac.scope": "本地代理测试",
+  "mac.local": "仅限回环 · 不接管系统代理",
+  "mac.core": "内核控制",
+  "mac.stats": "本次会话",
+  "mac.controller": "控制接口",
+  "mac.up": "上传",
+  "mac.down": "下载",
+  "mac.connections": "活跃连接",
+  "mac.reload": "热重载",
+  "mac.test": "两跳测试",
+  "mac.failed": "操作未完成，请检查测试内核和本机端口。",
+  "mac.passed": "两跳测试通过，已恢复原配置。",
+  "mac.reloaded": "配置已重载并通过核对。",
+  "mac.testing": "正在测试回环代理链和断开中转后的拦截…",
+  "mac.working": "处理中…",
+  "mac.hint": "测试只使用本机服务，不读取订阅或访问外网。",
+  "mac.unavailable": "无法核实内核状态，请检查本机测试环境。"
+}

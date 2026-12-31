@@ -1,0 +1,23 @@
+{
+  "yaml.import.line": "第 {} 行 · {}",
+  "yaml.import.syntax": "YAML 格式错误，请检查第 {} 列附近的缩进、冒号和引号。",
+  "yaml.import.limit": "配置超过 8 MiB、层级过深或条目过多。",
+  "yaml.import.documents": "只可提交一份 YAML 配置。",
+  "yaml.import.tag": "别名不能引用未定义的锚点或形成循环。",
+  "yaml.import.map": "这里需要一组键值对。",
+  "yaml.import.list": "这里需要一个列表。",
+  "yaml.import.text": "这里需要单个值。",
+  "yaml.import.flag": "此项应为 true 或 false。",
+  "yaml.import.int": "此项需要有效的非负整数。",
+  "yaml.import.port": "节点端口应为 1 至 65535 之间的整数。",
+  "yaml.import.duplicate": "同一组中有重复的键。",
+  "yaml.import.missing": "缺少必填项「{}」。",
+  "yaml.import.unknown": "当前表单不支持「{}」，配置保持原样。",
+  "yaml.import.protocol": "当前表单仅支持无需认证的 SOCKS5 节点。",
+  "yaml.import.dns": "DNS 模式请使用 redir-host 或 fake-ip。",
+  "yaml.import.alias": "首页线路的节点或跳板已变化，请在首页编辑线路。",
+  "yaml.import.policy": "找不到「{}」对应的节点或策略组。",
+  "yaml.import.name": "节点或策略组重名，请使用唯一名称。",
+  "yaml.import.default": "默认成员须为首页当前线路，且位于列表首位。",
+  "yaml.import.rule": "规则格式有误，请检查目标和 no-resolve。"
+}

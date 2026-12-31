@@ -1,0 +1,129 @@
+import "std"
+import "base.jmn"
+import "config_dialog.jmn"
+import "core_updates.jmn"
+import "conflicts.jmn"
+import cpp "home_proxy.h"
+import cpp "core_updates.h"
+import cpp "preferences.h"
+import cpp "title_feedback.h"
+
+func prepare_caption(lang: fc::Language, phase: fc::PreparePhase) -> String {
+    switch (phase) {
+        case fc::PreparePhase::preparing: return fc::tr(lang, "shell.preparing");
+        case fc::PreparePhase::ready: return fc::tr(lang, "shell.prepared");
+        case fc::PreparePhase::missing_config: return fc::tr(lang, "shell.missingConfig");
+        case fc::PreparePhase::invalid_config: return fc::tr(lang, "shell.invalidConfig");
+        case fc::PreparePhase::missing_core: return fc::tr(lang, "shell.missingCore");
+        case fc::PreparePhase::missing_route: return fc::tr(lang, "shell.missingRoute");
+        default: return fc::tr(lang, "shell.prepareFailed");
+    }
+}
+
+func prepare_help(lang: fc::Language, phase: fc::PreparePhase) -> String {
+    switch (phase) {
+        case fc::PreparePhase::preparing: return fc::tr(lang, "shell.prepareTip");
+        case fc::PreparePhase::ready: return fc::tr(lang, "shell.readyTip");
+        case fc::PreparePhase::missing_config: return fc::tr(lang, "shell.missingConfigTip");
+        case fc::PreparePhase::invalid_config: return fc::tr(lang, "shell.invalidConfigTip");
+        case fc::PreparePhase::missing_core: return fc::tr(lang, "shell.missingCoreTip");
+        case fc::PreparePhase::missing_route: return fc::tr(lang, "shell.missingRouteTip");
+        default: return fc::tr(lang, "shell.failedTip");
+    }
+}
+
+func setup_action(lang: fc::Language, phase: fc::PreparePhase) -> String {
+    if (phase == fc::PreparePhase::missing_core)
+        return fc::tr(lang, fc::core_requires_manual_install ? "shell.copyCoreLink" : "shell.openManager");
+    if (phase == fc::PreparePhase::failed) return fc::tr(lang, "shell.retry");
+    return fc::tr(lang, phase == fc::PreparePhase::missing_route ? "shell.pickNode" : "shell.openConfig");
+}
+
+// A blocked click only opens a guide. Installing a core or fixing a profile
+// must never replay an earlier request to take over the system proxy or TUN.
+@View StartupPrompt {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context kernel_update: fc::CoreView = fc::CoreView{}
+    let issue: fc::PreparePhase
+    let prefs: fc::Preferences
+    @Event change: (fc::Preferences) -> Void
+    @Event go: (Route) -> Void
+    @Event retry: () -> Void
+    @Event retired: () -> Void
+    @State closing: Bool = false
+    @State accepted: Bool = false
+    @State manager: Bool = false
+    @State copied: Bool = false
+    @State inspecting: Bool = false
+    if (inspecting) {
+        ConflictDialog(retired: { retired(); })
+    } else if (manager) {
+        CoreSettings(prefs: prefs, change: { (next) => change(next); }, retired: { retired(); })
+    } else {
+        ConfigDialog(max_width: 464, gap: 16, closing: closing, retired: {
+            if (accepted) {
+                if (issue == fc::PreparePhase::missing_core) {
+                    manager = true;
+                    return;
+                }
+                if (issue == fc::PreparePhase::failed) retry();
+                else go(issue == fc::PreparePhase::missing_route ? Route::nodes : Route::config);
+            }
+            retired();
+        }) {
+            header {
+                SectionTitle(title: prepare_caption(lang, issue),
+                             glyph: issue == fc::PreparePhase::missing_route ? fc::Glyph::server :
+                                    issue == fc::PreparePhase::missing_config || issue == fc::PreparePhase::invalid_config ?
+                                    fc::Glyph::file : fc::Glyph::chip)
+            }
+            node {
+                layout(width: .fill)
+                text(content: prepare_help(lang, issue), size: 14 * font_scale, wrap: .word, color: ink(dark))
+            }
+            if (issue == fc::PreparePhase::failed) {
+                ConflictLink(open: { inspecting = true; })
+            }
+            if (issue == fc::PreparePhase::missing_core) {
+                node {
+                    layout(width: .fill, pad_x: 13, pad_y: 10)
+                    paint(color: tone(dark, 0x202F46, 0xEFF5FF), radius: 9)
+                    text(content: fc::tr(lang, fc::core_requires_manual_install ? "shell.installMac" : "shell.installWindows"),
+                         size: 13 * font_scale, wrap: .word, color: sub(dark))
+                }
+            }
+            footer {
+                Row(width: .fill, gap: 10) {
+                    Spacer()
+                    Action(height: 34, pad_x: 12, run: { closing = true; }) {
+                        Label(value: fc::tr(lang, copied ? "settings.done" : "settings.cancel"), color: sub(dark))
+                    }
+                    if (issue == fc::PreparePhase::missing_core && fc::core_requires_manual_install) {
+                        CoreButton(title: fc::tr(lang, "shell.rescan"), glyph: fc::Glyph::reload, wide: 104,
+                                   enabled: !kernel_update.busy, run: {
+                            if (fc::desktop_updates().request(fc::CoreTask::inspect)) closing = true;
+                            else feedback.warning("notice.busy");
+                        })
+                    }
+                    CoreButton(title: copied ? fc::tr(lang, "config.yaml.copied") : setup_action(lang, issue),
+                               glyph: copied ? fc::Glyph::check : issue == fc::PreparePhase::failed ? fc::Glyph::reload :
+                                      issue == fc::PreparePhase::missing_core && fc::core_requires_manual_install ?
+                                      fc::Glyph::copy : fc::Glyph::right,
+                               primary: true, wide: lang == fc::Language::en ? 182 : 144, run: {
+                        if (issue == fc::PreparePhase::missing_core && fc::core_requires_manual_install) {
+                            // The macOS installer verifies this exact pinned asset (docs/macos.md).
+                            copied = window.set_clipboard_text("https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-darwin-amd64-v1-v1.19.36.gz");
+                            feedback.copied(copied);
+                        } else {
+                            accepted = true;
+                            closing = true;
+                        }
+                    })
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,94 @@
+import "std"
+import "base.jmn"
+import "config_dialog.jmn"
+import cpp "ip_report.h"
+import cpp "title_feedback.h"
+
+@View IpDnsEditor {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let value: String
+    let unreadable: Bool
+    let invalid: Bool
+    @Event edit: (String) -> Void
+    Column(width: .fill, gap: 7, cross: .stretch) {
+        Label(value: fc::tr(lang, "ip.dns_policy"), weight: 600)
+        node {
+            layout(width: .fill)
+            text(content: fc::tr(lang, "ip.dns_policy_hint"), wrap: .word, color: sub(dark), size: 12.5)
+        }
+        TextArea(value: value, height: tight(window) ? 72 : 90, wrap: .none,
+                 placeholder: "1.1.1.1\n2606:4700:4700::1111",
+                 on_change: { (v) => edit(v); })
+        if (unreadable || invalid) {
+            Label(value: fc::tr(lang, invalid ? "ip.dns_invalid" : "ip.dns_read_error"),
+                  color: tone(dark, 0xFF997E, 0xBB4625), size: 12)
+        }
+    }
+}
+
+@View IpSources {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Event saved_policy: (fc::ip::DnsPolicy) -> Void
+    @Event retired: () -> Void
+    @State closing: Bool = false
+    @State stored: Bool = fc::ip::has_key()
+    @State key_text: String = ""
+    @State original: fc::ip::DnsPolicy = fc::ip::load_dns_policy()
+    @State addresses: std::optional<std::string> = std::nullopt
+    @State warning: String = ""
+    ConfigDialog(max_width: 630, gap: 12, closing: closing, retired: { retired(); }) {
+        header {
+            SectionTitle(title: fc::tr(lang, "ip.sources"), glyph: fc::Glyph::globe)
+        }
+        Column(width: .fill, gap: 9, cross: .start) {
+            Label(value: fc::tr(lang, "ip.transport"), color: blue(dark), size: 13, weight: 600)
+            Label(value: fc::tr(lang, "ip.echo_sources"), size: 13)
+            Label(value: fc::tr(lang, "ip.service_sources"), size: 13)
+            Label(value: fc::tr(lang, "ip.intel_sources"), size: 13)
+        }
+        Hairline()
+        IpDnsEditor(value: addresses.value_or(original.lines()), unreadable: original.unreadable && !addresses,
+                    invalid: warning == "ip.dns_invalid", edit: { (v) => addresses = v; warning = ""; })
+        Hairline()
+        Column(width: .fill, gap: 8, cross: .stretch) {
+            Label(value: fc::tr(lang, "ip.key"), weight: 600)
+            Label(value: fc::tr(lang, "ip.key_hint"), color: sub(dark), size: 12.5)
+            TextField(value: key_text, secure: true, clearable: true,
+                      placeholder: fc::tr(lang, stored ? "ip.key_stored" : "ip.key_empty"),
+                      on_change: { (v) => key_text = v; warning = ""; })
+            Label(value: warning == "ip.invalid_key" ? fc::tr(lang, warning) : fc::tr(lang, "ip.key_private"),
+                  color: warning == "ip.invalid_key" ? tone(dark, 0xFF997E, 0xBB4625) : sub(dark), size: 12)
+        }
+        footer {
+            Row(width: .fill, height: 34, gap: 10) {
+                if (stored) {
+                    Action(height: 34, pad_x: 8, run: {
+                        const auto ok = fc::ip::save_key("");
+                        feedback.saved(ok);
+                        if (ok) { key_text = ""; stored = false; warning = ""; }
+                    }) {
+                        Label(value: fc::tr(lang, "ip.key_remove"), color: tone(dark, 0xFF997E, 0xBB4625), size: 13)
+                    }
+                }
+                Spacer()
+                Action(width: 80, height: 34, normal: tone(dark, 0x273348, 0xEDF2F9), run: { closing = true; }) {
+                    Label(value: fc::tr(lang, "settings.cancel"), size: 13)
+                }
+                Action(width: 90, height: 34, normal: fc::rgb(0x3578EF), hover: fc::rgb(0x478AFF), run: {
+                    if (original.unreadable && !addresses) { feedback.warning("ip.dns_read_error"); return; }
+                    const auto policy = fc::ip::parse_dns_policy(addresses.value_or(original.lines()));
+                    if (!policy) { warning = "ip.dns_invalid"; return; }
+                    if (!key_text.empty() && !fc::ip::valid_key(key_text)) { warning = "ip.invalid_key"; return; }
+                    const auto ok = fc::ip::save_sources(key_text, *policy);
+                    feedback.saved(ok);
+                    if (ok) { saved_policy(*policy); key_text = ""; closing = true; }
+                }) {
+                    Label(value: fc::tr(lang, "settings.save"), size: 13, weight: 600, color: fc::rgb(0xFFFFFF))
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,30 @@
+import "std"
+import "base.jmn"
+
+// Each page keeps its own transform. Only the two pages crossing the viewport
+// participate in a transition. Intermediate pages jump offscreen without painting.
+@View SlidePage {
+    let page: Route
+    @Context motion: Bool = true
+    @Context current: Route = .home
+    @Context previous: Route = .home
+    @Context distance: Float = 0
+    @Content children
+
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .stretch, v: .stretch)
+        transform(translate_y: page == current ? 0.f : page < current ? -distance : distance)
+        transition(enabled: motion && previous != current && (page == current || page == previous),
+                   translate_y: TweenSpec::bezier(0.28, 0.32f, 0.04f, 0.16f, 1.f))
+        input(enabled: page == current)
+        hit_test(policy: page == current ? .passthrough : .none)
+        if (page == current || page == previous) {
+            node {
+                layout(width: .fill, height: .fill, pad_x: 24)
+                linear(axis: .vertical, gap: tight(window) ? 11 : 15, cross: .stretch)
+                children()
+            }
+        }
+    }
+}

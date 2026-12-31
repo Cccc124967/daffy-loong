@@ -1,0 +1,214 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import cpp "wire_board.h"
+import cpp "chain_edit.h"
+
+@View WirePort {
+    @Context dark: Bool = true
+    let left: Bool
+    let linked: Bool
+    let active: Bool
+    let tint: Color
+    node {
+        layout(width: 14, height: 14)
+        transform(translate_x: left ? -7 : 7, scale_x: active ? 1.22f : 1.f,
+                  scale_y: active ? 1.22f : 1.f, pivot_x: 0.5, pivot_y: 0.5)
+        paint(color: panel_bg(dark), radius: 7)
+        border(width: 2, color: tint, radius: 7)
+        stack(h: .center, v: .center)
+        if (linked || active) {
+            node { layout(width: 6, height: 6) paint(color: tint, radius: 3) }
+        }
+    }
+}
+
+func wire_city(lang: fc::Language, id: Int) -> String {
+    if (id < 0) return fc::tr(lang, "home.pool.drop");
+    auto city = fc::ChainStep{id, 0, false}.label(lang);
+    if (city.ends_with(" 01")) city.resize(city.size() - 3);
+    return city;
+}
+
+func violet(dark: Bool) -> Color { return tone(dark, 0xC1A9FF, 0x6945D0); }
+
+func pool_summary(lang: fc::Language, item: fc::WireNode, graph: fc::WireGraph) -> String {
+    const auto& pool = graph.pools.at(item.id);
+    if (pool.members.empty()) return fc::tr(lang, "home.pool.waiting");
+    auto info = graph.role(item.id, lang) + "  ·  " + fc::tf(lang, "home.pool.count", pool.members.size());
+    if (item.openness < .5f) {
+        const int winner = pool.selected();
+        info += winner >= 0 ? "  ·  " + wire_city(lang, winner) : fc::tr(lang, "home.pool.off");
+    }
+    return info;
+}
+
+@View WireMember {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let row: fc::WireRow
+    let item: fc::WireNode
+    let linked: Bool
+    let active: Bool
+    node {
+        layout(width: item.width, height: 26)
+        transform(translate_y: row.y - 13)
+        stack(h: .start, v: .center)
+        node {
+            layout(width: item.width - 16, height: 25, pad_x: 7)
+            transform(translate_x: 8)
+            linear(axis: .horizontal, cross: .center, gap: 6)
+            paint(color: row.chosen ? tone(dark, 0x173F3C, 0xE0F7F1) : clear(), radius: 6)
+            layer(opacity: item.row_opacity() * (row.linked ? 1.f : 0.52f))
+            node {
+                layout(width: 20, height: 15)
+                image(source: fc::flag(fc::endpoints()[row.id].code), fit: .fill, radius: 3)
+                border(color: fc::rgb(dark ? 0xF3F7FF : 0x1E3761, 0.12f), width: 1, radius: 3)
+            }
+            Column(grow: 1) {
+                Label(value: wire_city(lang, row.id), size: 11.5, weight: row.chosen ? 600 : 500,
+                      color: row.chosen ? green(dark) : ink(dark))
+            }
+            Label(value: !row.linked ? fc::tr(lang, "home.pool.unlinked") :
+                         fc::latency_text(fc::endpoints()[row.id].delay),
+                  size: 10.5, weight: row.chosen ? 600 : 400,
+                  color: row.linked && fc::endpoints()[row.id].delay > 0 ?
+                         latency_color(dark, fc::endpoints()[row.id].delay) : row.chosen ? green(dark) : sub(dark))
+            Icon(glyph: fc::Glyph::close, size: 12, color: sub(dark))
+        }
+        node {
+            layout(width: .fill, height: 14)
+            linear(axis: .horizontal, cross: .center)
+            layer(opacity: row.chosen ? 1.f : item.openness)
+            Spacer()
+            WirePort(left: false, linked: linked && row.linked, active: active,
+                     tint: !row.linked ? sub(dark) : row.chosen ? green(dark) : tone(dark, 0x9B8ACA, 0xA092D1))
+        }
+    }
+}
+
+@View WirePool {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let item: fc::WireNode
+    let graph: fc::WireGraph
+    let board: fc::WireBoard
+    let pool: fc::RelayPool
+    let active: Bool
+    node {
+        layout(width: item.width, height: item.height)
+        transform(translate_x: item.left(), translate_y: item.top())
+        stack(h: .start, v: .start)
+        node {
+            layout(width: .fill, height: .fill)
+            paint(color: board.target == item.id ? tone(dark, 0x352D5B, 0xECE6FF) :
+                         tone(dark, 0x23203A, 0xFAF9FF), radius: 12)
+            border(color: active ? violet(dark) : tone(dark, 0x6B5C9B, 0xBCAAEF), width: active ? 1.6 : 1, radius: 12)
+            shadow(blur: 9, offset_y: 3, radius: 12, color: fc::rgb(0x382073, dark ? 0.30f : 0.11f))
+        }
+        Column(width: .fill, height: .fill, pad_x: 10) {
+            Row(width: .fill, height: 36, gap: 6) {
+                node {
+                    layout(width: 14, height: 14)
+                    transform(rotation_deg: item.openness * 90.f, pivot_x: 0.5, pivot_y: 0.5)
+                    Icon(glyph: fc::Glyph::right, size: 14, color: violet(dark))
+                }
+                Label(value: fc::tr(lang, "home.pool.titleShort"), size: 12.5, weight: 600, color: violet(dark))
+                Spacer()
+                node {
+                    layout(width: 74, height: 23)
+                    linear(axis: .horizontal, cross: .center, main: .center, gap: 3)
+                    paint(color: tone(dark, 0x413661, 0xEBE5FF), radius: 7)
+                    Label(value: pool.fastest ? fc::tr(lang, "home.pool.fast") : fc::tr(lang, "home.pool.low"), color: violet(dark), weight: 600, size: 11)
+                    node {
+                        layout(width: 11, height: 11)
+                        transform(rotation_deg: 90, pivot_x: 0.5, pivot_y: 0.5)
+                        Icon(glyph: fc::Glyph::right, size: 11, color: violet(dark))
+                    }
+                }
+                Icon(glyph: fc::Glyph::close, size: 13, color: sub(dark))
+            }
+            Row(width: .fill, height: 25.f - 6.f * item.openness, gap: 4) {
+                Spacer(width: 1)
+                Column(grow: 1) {
+                    Label(value: pool_summary(lang, item, graph), size: 11, color: sub(dark))
+                }
+                if (item.pages > 1 && item.openness >= .5f) {
+                    node {
+                        layout(width: 13, height: 13)
+                        transform(rotation_deg: 180, pivot_x: 0.5, pivot_y: 0.5)
+                        Icon(glyph: fc::Glyph::right, size: 13, color: violet(dark))
+                    }
+                    Label(value: std::to_string(item.page+1) + "/" + std::to_string(item.pages), size: 10.5, color: sub(dark))
+                    Icon(glyph: fc::Glyph::right, size: 13, color: violet(dark))
+                }
+            }
+            if (pool.members.empty() && item.openness > .56f) {
+                node {
+                    layout(width: .fill, height: 32)
+                    layer(opacity: item.row_opacity())
+                    stack(h: .center, v: .center)
+                    paint(color: tone(dark, 0x322B51, 0xF0ECFF), radius: 7)
+                    Label(value: fc::tr(lang, "home.pool.add"), size: 11.5, color: violet(dark))
+                }
+            }
+        }
+        node {
+            layout(width: .fill, height: .fill)
+            linear(axis: .horizontal, cross: .center)
+            WirePort(left: true, linked: graph.prev(item.id) != fc::WireGraph::none,
+                     active: board.active_port(item.id, true), tint: violet(dark))
+            Spacer()
+            if (item.rows.empty()) {
+                WirePort(left: false, linked: graph.next(item.id) != fc::WireGraph::none && pool.selected() >= 0,
+                         active: board.active_port(item.id, false), tint: violet(dark))
+            }
+        }
+        for (row in item.rows) key(row.id) {
+            WireMember(item: item, row: row, linked: graph.next(item.id) != fc::WireGraph::none,
+                       active: board.active_port(item.id, false) && board.branch == row.id)
+        }
+    }
+}
+
+@View WireStrategy {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    @State shown: Bool = false
+    let item: fc::WireNode
+    let fastest: Bool
+    @Event choose: (Int) -> Void
+    node {
+        // A parent popover uses layout bounds, before paint transforms.
+        layout(width: item.left() + item.width - 27, height: item.top() + 34)
+        node {
+            popover(attach: .parent, placement: .bottom_left, flip: true, kind: .transient,
+                    on_dismiss: { choose(-1); })
+            layout(width: lang == fc::Language::en ? 210 : 165, pad: 6)
+            linear(axis: .vertical, gap: 3, cross: .stretch)
+            timer(enabled: !shown, delay_ms: 0, on_timeout: { shown = true; })
+            transform(scale_x: shown || !motion ? 1.f : 0.76f, scale_y: shown || !motion ? 1.f : 0.64f, pivot_x: 0.82, pivot_y: 0)
+            layer(opacity: shown || !motion ? 1.f : 0.f)
+            transition(enabled: motion, opacity: TweenSpec::ease_out(0.13),
+                       scale_x: SpringSpec{375.f, 22.f}, scale_y: SpringSpec{375.f, 22.f})
+            paint(color: panel_bg(dark), radius: 11)
+            border(width: 1, radius: 11, color: line_color(dark))
+            shadow(color: fc::rgb(0x061834, dark ? 0.39f : 0.17f), blur: 14, radius: 11, offset_y: 3)
+            Action(width: .fill, height: 34, pad_x: 9, start: true, run: { choose(0); },
+                   normal: fastest ? tone(dark, 0x372F56, 0xF1EDFF) : clear()) {
+                Label(value: fc::tr(lang, "home.pool.fast"), size: 13, weight: 600)
+                Label(value: fc::tr(lang, "home.pool.speed"), size: 10.5, color: sub(dark))
+                Spacer()
+                if (fastest) { Icon(glyph: fc::Glyph::check, size: 15, color: violet(dark)) }
+            }
+            Action(width: .fill, height: 34, pad_x: 9, start: true, run: { choose(1); },
+                   normal: !fastest ? tone(dark, 0x372F56, 0xF1EDFF) : clear()) {
+                Label(value: fc::tr(lang, "home.pool.low"), size: 13, weight: 600)
+                Spacer()
+                if (!fastest) { Icon(glyph: fc::Glyph::check, size: 15, color: violet(dark)) }
+            }
+        }
+    }
+}

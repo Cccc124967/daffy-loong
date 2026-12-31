@@ -1,0 +1,16 @@
+{
+  "meter.device": "本机网卡",
+  "meter.deviceHint": "本机物理网卡的收发流量 · 连接数为全机 TCP 统计",
+  "meter.coreHint": "仅统计本程序管理的 mihomo 内核",
+  "meter.tcp": "TCP 连接",
+  "meter.netDown": "网卡下行",
+  "meter.netUp": "网卡上行",
+  "meter.coreDown": "内核下行",
+  "meter.coreUp": "内核上行",
+  "meter.memory": "程序 {} MB  +  mihomo {}",
+  "meter.start": "启动内核",
+  "meter.stop": "停止内核",
+  "meter.local": "独立内核",
+  "meter.endpoint": "SOCKS5 上游地址和端口",
+  "meter.install": "安装后可在本机独立启动，不修改系统代理。"
+}

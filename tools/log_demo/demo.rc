@@ -1,0 +1,4 @@
+1 ICON "app.ico"
+101 RCDATA "glyphs.png"
+// The shared Artwork constructor initializes the theme thumbnail alongside the icons.
+227 RCDATA "landscapes/JP/night.png"

@@ -1,0 +1,440 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import "network_visuals.jmn"
+import "node_select.jmn"
+import cpp "node_draft.h"
+import cpp "shadowsocks.h"
+import cpp "feeds.h"
+
+func form_regions() -> List<String> {
+    return {"JP", "HK", "SG", "US", "KR", "TW", "GB", "DE"};
+}
+
+func form_protocols() -> List<String> {
+    return {"SOCKS5", "HTTP", "HTTPS", "VLESS", "Trojan", "Hysteria2", "Shadowsocks"};
+}
+
+func form_networks() -> List<String> { return {"TCP", "WebSocket", "gRPC"}; }
+
+@View FormLabel {
+    let title: String
+    Label(value: title, size: 13, weight: 600)
+}
+
+@View FormFlag {
+    @Context dark: Bool = true
+    let code: String
+    if (fc::has_flag(code)) {
+        node {
+            layout(width: 24, height: 18)
+            image(source: fc::flag(code), fit: .fill, radius: 3)
+            border(width: 1, color: fc::rgb(dark ? 0xFFFFFF : 0x193056, 0.14f), radius: 3)
+        }
+    } else {
+        Row(width: 24, height: 18, main: .center) { Icon(glyph: fc::Glyph::globe, size: 17) }
+    }
+}
+
+@View RegionFields {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let selected: String
+    @Event pick: (String) -> Void
+    @Event submit: () -> Void
+    Row(width: .fill, gap: 16, cross: .start) {
+        Column(width: 100, gap: 6) {
+            FormLabel(title: fc::tr(lang, "home.node.region"))
+            Row(width: .fill, height: 36, gap: 10) {
+                TextField(width: 66, value: selected, placeholder: "JP", max_length: 2,
+                          select_on_focus: true, on_change: { (v) => pick(fc::NodeDraft::region(v)); },
+                          on_submit: { (v) => submit(); })
+                FormFlag(code: selected)
+            }
+        }
+        Column(grow: 1, gap: 6) {
+            FormLabel(title: fc::tr(lang, "home.node.quickPick"))
+            Row(width: .fill, height: 36, main: .space_between) {
+                for (code in form_regions()) key(code) {
+                    Tooltip(text: code) {
+                        Action(width: 35, height: 34, normal: code == selected ? tone(dark, 0x304B73, 0xDCEAFF) :
+                               tone(dark, 0x212C3F, 0xF3F6FA), run: { pick(code); }) {
+                            FormFlag(code: code)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View OptionToggle {
+    @Context dark: Bool = true
+    let title: String
+    let checked: Bool
+    let fixed: Bool = false
+    @Event change: () -> Void
+    if (fixed) {
+        Row(height: 30, gap: 4) {
+            Icon(glyph: fc::Glyph::check, color: green(dark), size: 15)
+            Label(value: title, size: 12.5, weight: 500, color: sub(dark))
+        }
+    } else {
+        Action(height: 30, gap: 7, run: { change(); }) {
+            Label(value: title, size: 12.5, weight: 500, color: sub(dark))
+            SwitchTrack(checked: checked)
+        }
+    }
+}
+
+@View TlsDetails {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context motion: Bool = true
+    let draft: fc::NodeDraft
+    @Event change: (fc::NodeDraft) -> Void
+    @Event submit: () -> Void
+    Row(width: .fill, height: 30, gap: 18) {
+        OptionToggle(title: "Reality", checked: draft.transport.reality,
+                     change: { change(draft.with_reality(!draft.transport.reality)); })
+        Spacer()
+        if (draft.options.network == "TCP") {
+            OptionToggle(title: "XTLS Vision", checked: draft.transport.vision, change: {
+                auto next = draft; next.transport.vision = !next.transport.vision; change(next);
+            })
+        }
+    }
+    node {
+        layout(width: .fill, height: draft.transport.reality ? 148 : 0)
+        clip(enabled: true)
+        layer(opacity: draft.transport.reality ? 1.f : 0.f)
+        transition(enabled: motion, height: TweenSpec::ease_out(.22), opacity: TweenSpec::ease_out(.18))
+        if (draft.transport.reality) {
+            Column(width: .fill, gap: 8) {
+                FormLabel(title: fc::tr(lang, "home.node.publicKey"))
+                TextField(value: draft.transport.public_key, max_length: 64, placeholder: "Base64URL",
+                          on_change: { (v) => auto next = draft; next.transport.public_key = v; change(next); },
+                          on_submit: { (v) => submit(); })
+                Row(width: .fill, gap: 16, cross: .start) {
+                    Column(grow: 1, gap: 6) {
+                        FormLabel(title: "Short ID")
+                        TextField(value: draft.transport.short_id, max_length: 32, placeholder: fc::tr(lang, "home.node.sidHint"),
+                                  on_change: { (v) => auto next = draft; next.transport.short_id = v; change(next); },
+                                  on_submit: { (v) => submit(); })
+                    }
+                    Column(width: 156, gap: 6) {
+                        FormLabel(title: fc::tr(lang, "home.node.fingerprint"))
+                        NodeSelect(items: fc::NodeDraft::fingerprints(), value: draft.transport.fingerprint,
+                                   on_change: { (v) => auto next = draft; next.transport.fingerprint = v; change(next); })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View StreamDetails {
+    @Context lang: fc::Language = fc::Language::zh
+    let draft: fc::NodeDraft
+    @Event change: (fc::NodeDraft) -> Void
+    @Event submit: () -> Void
+    if (draft.options.network == "WebSocket") {
+        Row(width: .fill, gap: 16, cross: .start) {
+            Column(grow: 1, gap: 6) {
+                FormLabel(title: fc::tr(lang, "home.node.wsPath"))
+                TextField(value: draft.transport.ws_path, max_length: 1024, placeholder: "/",
+                          on_change: { (v) => auto next = draft; next.transport.ws_path = v; change(next); },
+                          on_submit: { (v) => submit(); })
+            }
+            Column(grow: 1, gap: 6) {
+                FormLabel(title: "WebSocket Host")
+                TextField(value: draft.transport.ws_host, max_length: 259, placeholder: "cdn.example.com",
+                          on_change: { (v) => auto next = draft; next.transport.ws_host = v; change(next); },
+                          on_submit: { (v) => submit(); })
+            }
+        }
+    } else if (draft.options.network == "gRPC") {
+        Column(width: .fill, gap: 6) {
+            FormLabel(title: fc::tr(lang, "home.node.grpcService"))
+            TextField(value: draft.transport.grpc_service, max_length: 256, placeholder: "GunService",
+                      on_change: { (v) => auto next = draft; next.transport.grpc_service = v; change(next); },
+                      on_submit: { (v) => submit(); })
+        }
+    }
+    if (draft.uuid() && draft.tls()) {
+        TlsDetails(draft: draft, change: { (next) => change(next); }, submit: { submit(); })
+    }
+}
+
+@View NetworkFields {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let draft: fc::NodeDraft
+    @Event change: (fc::NodeDraft) -> Void
+    @Event submit: () -> Void
+    Row(width: .fill, gap: 16, cross: .start) {
+        if (!draft.account_auth()) {
+            Column(width: 156, gap: 6) {
+                FormLabel(title: fc::tr(lang, "home.node.network"))
+                if (draft.quic()) {
+                    node {
+                        layout(width: .fill, height: 36, pad_x: 11)
+                        linear(axis: .horizontal, cross: .center)
+                        paint(color: tone(dark, 0x212C3F, 0xF3F6FA), radius: 7)
+                        Label(value: "QUIC · UDP", color: sub(dark), size: 13)
+                    }
+                } else {
+                    NodeSelect(items: form_networks(), value: draft.options.network,
+                               on_change: { (v) => change(draft.with_network(v)); })
+                }
+            }
+        }
+        Column(grow: 1, gap: 6) {
+            FormLabel(title: fc::tr(lang, "home.node.sni"))
+            TextField(value: draft.tls() ? draft.options.sni : "", enabled: draft.tls(), max_length: 253,
+                      placeholder: fc::tr(lang, draft.transport.reality ? "home.node.realitySni" :
+                                           draft.tls() ? "home.node.sniHint" : "home.node.noTls"),
+                      on_change: { (v) => auto next = draft; next.options.sni = v; change(next); },
+                      on_submit: { (v) => submit(); })
+        }
+    }
+}
+
+@View TransportFields {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let draft: fc::NodeDraft
+    @Event change: (fc::NodeDraft) -> Void
+    @Event submit: () -> Void
+    Column(width: .fill, gap: 8) {
+        Row(width: .fill, height: 30, gap: 18) {
+            Row(gap: 7) {
+                Icon(glyph: fc::Glyph::sliders, color: blue(dark), size: 16)
+                FormLabel(title: fc::tr(lang, "home.node.transportSettings"))
+            }
+            Spacer()
+            if (draft.uuid() || draft.tls()) {
+                OptionToggle(title: "TLS", checked: draft.tls(), fixed: !draft.uuid(), change: {
+                    change(draft.toggle_tls());
+                })
+            }
+            if (draft.account_auth()) {
+                OptionToggle(title: "TCP", checked: !draft.socks() || draft.options.tcp, fixed: !draft.socks(), change: {
+                    auto next = draft; next.options.tcp = !next.options.tcp; change(next);
+                })
+            }
+            if (draft.socks() || !draft.account_auth()) {
+                OptionToggle(title: "UDP", checked: draft.quic() || draft.options.udp, fixed: draft.quic(), change: {
+                    auto next = draft; next.options.udp = !next.options.udp; change(next);
+                })
+            }
+        }
+        if (draft.shadowsocks()) {
+            Column(width: .fill, gap: 6) {
+                Row(width: .fill, gap: 8) {
+                    FormLabel(title: fc::tr(lang, "home.node.cipher"))
+                    if (draft.options.cipher == "none") {
+                        Label(value: fc::tr(lang, "home.node.ssNone"), size: 12, color: tone(dark, 0xFFBA67, 0xAA5600))
+                    }
+                }
+                NodeSelect(items: fc::shadowsocks_ciphers(), value: draft.options.cipher,
+                           on_change: { (v) => change(draft.with_cipher(v)); })
+            }
+        } else if (!draft.account_auth() || draft.protocol == "HTTPS") {
+            NetworkFields(draft: draft, change: { (next) => change(next); }, submit: { submit(); })
+            if (draft.uuid() || draft.protocol == "Trojan") {
+                StreamDetails(draft: draft, change: { (next) => change(next); }, submit: { submit(); })
+            }
+        }
+    }
+}
+
+@View CredentialFields {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let draft: fc::NodeDraft
+    let focus_credential: Int
+    @Event change: (fc::NodeDraft) -> Void
+    @Event submit: () -> Void
+    @State reveal: Bool = false
+    @State focus_password: Int = 0
+    Row(width: .fill, gap: 16, cross: .start) {
+        if (draft.account_auth()) {
+            Column(width: 0, grow: 1, gap: 5) {
+                Row(height: 21) { FormLabel(title: fc::tr(lang, "home.node.username")) }
+                TextField(value: draft.username, max_length: 128, clearable: true,
+                          focus_request: focus_credential, placeholder: fc::tr(lang, "home.node.anonymous"),
+                          on_change: { (v) => auto next = draft; next.username = v; change(next); },
+                          on_submit: { (v) => focus_password = focus_password + 1; })
+            }
+        }
+        Column(width: 0, grow: 1, gap: 5) {
+            Row(width: .fill, height: 21) {
+                FormLabel(title: draft.uuid() ? "UUID" : draft.key_bytes() ? fc::tf(lang, "home.node.ssKeyLabel", draft.key_bytes()) :
+                                 fc::tr(lang, "home.node.secret"))
+                Spacer()
+                Action(height: 21, pad_x: 4, run: { reveal = !reveal; }) {
+                    Label(value: reveal ? fc::tr(lang, "home.hide") : fc::tr(lang, "home.show"), color: blue(dark), size: 12.5, weight: 500)
+                }
+            }
+            TextField(value: draft.credential, secure: !reveal, max_length: 256, clearable: true,
+                      focus_request: draft.account_auth() ? focus_password : focus_credential,
+                      placeholder: draft.key_bytes() ? fc::tr(lang, "home.node.ssKeyHint") : draft.uuid() ? fc::tr(lang, "home.node.uuidHint") :
+                                   fc::tr(lang, draft.account_auth() ? "home.node.secretHint" : "home.node.passwordHint"),
+                      on_change: { (v) => auto next = draft; next.credential = v; change(next); },
+                      on_submit: { (v) => submit(); })
+        }
+    }
+}
+
+@View NodeIdentityFields {
+    @Context lang: fc::Language = fc::Language::zh
+    let draft: fc::NodeDraft
+    let focus_name: Int
+    @Event change: (fc::NodeDraft) -> Void
+    @Event advance: () -> Void
+    Row(width: .fill, gap: 16, cross: .start) {
+        Column(grow: 1, gap: 6) {
+            FormLabel(title: fc::tr(lang, "home.node.name"))
+            TextField(value: draft.name, autofocus: true, focus_request: focus_name, clearable: true, max_length: 24,
+                      placeholder: fc::tr(lang, "home.node.nameHint"),
+                      on_change: { (v) => auto next = draft; next.name = v; change(next); },
+                      on_submit: { (v) => advance(); })
+        }
+        Column(width: 158, gap: 6) {
+            FormLabel(title: fc::tr(lang, "home.node.protocol"))
+            NodeSelect(items: form_protocols(), value: draft.protocol,
+                       on_change: { (v) => change(draft.with_protocol(v)); })
+        }
+    }
+}
+
+@View EditableCredentials {
+    @Context lang: fc::Language = fc::Language::zh
+    let draft: fc::NodeDraft
+    let focus_credential: Int
+    @Event change: (fc::NodeDraft) -> Void
+    @Event submit: () -> Void
+    Column(width: .fill, gap: 9) {
+        if (draft.has_auth) {
+            OptionToggle(title: fc::tr(lang, "home.node.keepAuth"), checked: draft.keep_auth, change: {
+                auto next = draft;
+                next.keep_auth = !next.keep_auth;
+                next.username.clear();
+                next.credential.clear();
+                change(next);
+            })
+        }
+        if (!draft.keep_auth) {
+            for (protocol in std::array{draft.protocol}) key(protocol) {
+                CredentialFields(draft: draft, focus_credential: focus_credential,
+                                 change: { (next) => change(next); }, submit: { submit(); })
+            }
+        }
+    }
+}
+
+@View LocalFields {
+    @Context lang: fc::Language = fc::Language::zh
+    let draft: fc::NodeDraft
+    let focus_name: Int
+    @Event change: (fc::NodeDraft) -> Void
+    @Event submit: () -> Void
+    @State focus_server: Int = 0
+    @State focus_port: Int = 0
+    @State focus_credential: Int = 0
+
+    Column(width: .fill, gap: tight(window) ? 9 : 14) {
+        NodeIdentityFields(draft: draft, focus_name: focus_name, change: { (next) => change(next); },
+                           advance: { focus_server = focus_server + 1; })
+        Row(width: .fill, gap: 16, cross: .start) {
+            Column(grow: 1, gap: 6) {
+                FormLabel(title: fc::tr(lang, "home.node.host"))
+                TextField(value: draft.options.server, max_length: 253, clearable: true,
+                          placeholder: fc::tr(lang, "home.node.hostHint"), focus_request: focus_server,
+                          on_change: { (v) => auto next = draft; next.options.server = v; change(next); },
+                          on_submit: { (v) => focus_port = focus_port + 1; })
+            }
+            Column(width: 158, gap: 6) {
+                FormLabel(title: fc::tr(lang, "home.node.port"))
+                TextField(value: draft.options.port, input_kind: .digits, select_on_focus: true, max_length: 5,
+                          placeholder: "1 – 65535", focus_request: focus_port,
+                          on_change: { (v) => auto next = draft; next.options.port = v; change(next); },
+                          on_submit: { (v) => focus_credential = focus_credential + 1; })
+            }
+        }
+        EditableCredentials(draft: draft, focus_credential: focus_credential,
+                            change: { (next) => change(next); }, submit: { submit(); })
+        if (draft.account_auth()) {
+            TransportFields(draft: draft, change: { (next) => change(next); }, submit: { submit(); })
+            Hairline()
+        }
+        RegionFields(selected: draft.code, pick: { (v) => auto next = draft; next.code = v; change(next); },
+                     submit: { submit(); })
+        if (!draft.account_auth()) {
+            Hairline()
+            TransportFields(draft: draft, change: { (next) => change(next); }, submit: { submit(); })
+        }
+    }
+}
+
+@View SubscriptionFields {
+    @Context dark: Bool = true
+    @State visible: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    let draft: fc::NodeDraft
+    let focus_name: Int
+    let prefer_link: Bool
+    @Event change: (fc::NodeDraft) -> Void
+    @Event submit: () -> Void
+    @State focus_link: Int = 0
+    Column(width: .fill, gap: 16) {
+        Column(width: .fill, gap: 8) {
+            FormLabel(title: fc::tr(lang, "home.node.feedName"))
+            TextField(value: draft.name, autofocus: !prefer_link, focus_request: prefer_link ? 0 : focus_name, max_length: 24, clearable: true,
+                      placeholder: fc::tr(lang, "home.node.feedHint"),
+                      on_change: { (v) => auto next = draft; next.name = v; change(next); },
+                      on_submit: { (v) => focus_link = focus_link + 1; })
+        }
+        Column(width: .fill, gap: 8) {
+            Row(width: .fill, height: 24, gap: 8) {
+                FormLabel(title: fc::tr(lang, draft.from_file ? "feed.file" : "home.node.feedUrl"))
+                Spacer()
+                if (!draft.from_file) {
+                    Action(height: 24, pad_x: 6, run: { visible = !visible; }) {
+                        Label(value: fc::tr(lang, visible ? "home.hide" : "home.show"), color: blue(dark), size: 12)
+                    }
+                }
+                Action(height: 24, pad_x: 6, gap: 4, run: {
+                    auto next = draft;
+                    if (next.from_file) { next.from_file = false; next.link.clear(); }
+                    else {
+                        const auto file = fc::feed::choose_file();
+                        if (file.empty()) return;
+                        next.link = file;
+                        next.from_file = true;
+                    }
+                    visible = false;
+                    change(next);
+                }) {
+                    Icon(glyph: draft.from_file ? fc::Glyph::globe : fc::Glyph::file, size: 14, color: blue(dark))
+                    Label(value: fc::tr(lang, draft.from_file ? "feed.link" : "feed.browse"), color: blue(dark), size: 12)
+                }
+            }
+            TextField(value: draft.link, secure: !visible && !draft.from_file, max_length: 32767, clearable: true,
+                      placeholder: draft.editing() ? fc::tr(lang, "home.node.keepLink") : "https://…",
+                      autofocus: prefer_link, focus_request: focus_link + (prefer_link ? focus_name : 0),
+                      on_change: { (v) => auto next = draft; next.link = v; if (v.empty()) next.from_file = false; change(next); },
+                      on_submit: { (v) => submit(); })
+        }
+        if (!draft.editing() || !draft.previous_snapshot.empty()) {
+            Row(width: .fill, height: 36, gap: 12) {
+                FormLabel(title: fc::tr(lang, "home.node.autoRefresh"))
+                Spacer()
+                Column(width: 190) {
+                    NodeSelect(items: fc::NodeDraft::intervals(lang), value: fc::NodeDraft::interval_label(lang, draft.refresh_hours),
+                               on_change: { (v) => change(draft.with_interval(lang, v)); })
+                }
+            }
+        }
+    }
+}

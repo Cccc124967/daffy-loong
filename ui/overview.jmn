@@ -1,0 +1,512 @@
+import "std"
+import "base.jmn"
+import "network_visuals.jmn"
+import "startup.jmn"
+import cpp "i18n.h"
+import "node_tabs.jmn"
+import cpp "artwork.h"
+import cpp "home_model.h"
+import cpp "home_proxy.h"
+import cpp "feeds.h"
+import cpp "title_feedback.h"
+import cpp "card_finish.h"
+import cpp "proxy_sky.h"
+import cpp "tray.h"
+import cpp "group_view.h"
+import cpp "<array>"
+
+func destination_height(win: WindowRef, wide: Float) -> Float {
+    return std::clamp(std::min(wide * 0.22f, win.height() * 0.27f),
+                      146.f, tight(win) ? 149.f : 280.f);
+}
+
+@View Latency {
+    let delay: Int
+    let color: Color
+    Row(gap: 5) {
+        Icon(glyph: fc::Glyph::signal, color: color, size: 15)
+        Label(value: fc::latency_text(delay), size: 13, color: color, weight: 600)
+    }
+}
+
+@View Destination {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    let current: fc::Group
+    let yaml_target: String
+    let latency: Int
+    let narrow: Bool
+    let tall: Float
+    @Event pick: () -> Void
+    @State utc: std::time_t = std::time(nullptr)
+    node {
+        layout(width: .fill, height: tall)
+        timer(restart: utc, delay_ms: (60 - utc % 60) * 1000, on_timeout: { utc = std::time(nullptr); })
+        paint(color: daffy_background ? page_panel_bg(dark, true) : fc::rgb(0x192A4B), radius: 14)
+        clip(enabled: true, radius: 14)
+        stack(h: .end, v: .center)
+        border(color: glass_edge(dark, daffy_background, fc::rgb(0xA1C1FF, 0.15)), radius: 14, width: 1)
+        if (!daffy_background) {
+            DestinationArt(target: fc::destination_key(current.path.empty() ? -1 : current.path.back(), utc), tall: tall)
+            if (narrow) {
+                node {
+                    layout(width: .fill, height: .fill)
+                    image(source: fc::compact_scene_shade(), fit: .fill)
+                }
+            }
+            if (yaml_target.size() > 21 || fc::group_label(lang, current).size() > 21 || current.note.size() > 27 || current.path.size() > 3) {
+                node {
+                    layout(width: .fill, height: .fill)
+                    paint(color: fc::rgb(0x08152D, 0.35f), radius: 14)
+                }
+            }
+        }
+        Column(width: .fill, cross: .start, pad_x: tall < 172 ? 20 : 24) {
+            Row(gap: 8) {
+                Icon(glyph: fc::Glyph::plane, size: 17, color: daffy_background ? blue(dark) : fc::rgb(0xA3C5FF))
+                Label(value: fc::tr(lang, "home.route.current"), color: daffy_background ? ink(dark) : fc::rgb(0xC1D7FF), size: 13, weight: 500)
+                if (!yaml_target.empty() || current.path.size() > 1) {
+                    node {
+                        layout(pad_x: 7, pad_y: 1)
+                        paint(color: fc::rgb(0x83B9FF, 0.21), radius: 5)
+                        Label(value: yaml_target.empty() ? fc::tf(lang, "home.chain.hops", current.path.size()) :
+                                     fc::tr(lang, "home.route.fromYaml"), size: 11, color: daffy_background ? blue(dark) : fc::rgb(0xD4E9FF))
+                    }
+                }
+            }
+            Spacer(height: tall < 158 ? 2 : 5)
+            Row(width: .fill) {
+                Tooltip(text: yaml_target) {
+                    Label(value: yaml_target.empty() ? fc::group_label(lang, current) : yaml_target, size: tall < 158 ? 19 : tall < 172 ? 22 : 26,
+                          weight: 700, color: daffy_background ? ink(dark) : fc::rgb(0xFFFFFF))
+                }
+            }
+            if (!current.note.empty()) {
+                Spacer(height: 1)
+                Row(width: .fill) { Label(value: current.note, size: 12.5, color: daffy_background ? sub(dark) : fc::rgb(0xC7DDFD)) }
+            }
+            Spacer(height: tall < 158 ? 4 : 7)
+            if (!current.path.empty()) {
+                Row(width: .fill, gap: 10) {
+                    Latency(delay: latency,
+                            color: daffy_background ? latency_color(dark, latency) : fast_latency(latency) ? fc::rgb(0x59E8C5) : fc::rgb(0xFFCB82))
+                    node { layout(width: 1, height: 12) paint(color: fc::rgb(0x607799)) }
+                    Label(value: current.path.size() > 1 ? fc::route_text(lang, current, narrow && current.path.size() > 2) :
+                                 fc::endpoints()[current.path.back()].retired ? fc::tr(lang, "feed.removed") :
+                                 fc::endpoints()[current.path.back()].protocol,
+                          color: daffy_background ? sub(dark) : fc::rgb(0xDEEAFD), size: 12.5, weight: 500)
+                }
+            }
+            Spacer(height: tall < 158 ? 7 : 12)
+            Action(pad_x: 14, height: tall < 158 ? 30 : 34, gap: 8, radius: 8, normal: fc::rgb(0x427EFA),
+                   hover: tone(dark, 0x5896FF, 0x367FF9), press: fc::rgb(0x3266DF), run: { pick(); }) {
+                Icon(glyph: fc::Glyph::swap, color: fc::rgb(0xFFFFFF), size: 16)
+                Label(value: fc::tr(lang, "home.route.switch"), color: fc::rgb(0xFFFFFF), size: 13.5, weight: 600)
+            }
+        }
+    }
+}
+
+@View ProxyTarget {
+    @Context daffy_background: Bool = false
+    @Context proxy_state: fc::ProxyActivity = fc::ProxyActivity{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let checked: Bool
+    let global_mode: Bool
+    let tun_enabled: Bool
+    let narrow: Bool
+    let enabled: Bool = true
+    @Event change: () -> Void
+    @State over: Bool = false
+    @State down: Bool = false
+    @State ring: Bool = false
+
+    node {
+        layout(width: .fill, grow: 3.5f, max_height: 128)
+        stack(h: .stretch, v: .stretch)
+        layer(opacity: enabled || proxy_state.pending ? 1.f : .55f)
+        focus(on_state: { (f, visible) => ring = f && visible; })
+        input(enabled: enabled, on_state: { (h, p) => over = enabled && h; down = enabled && p; },
+              on_click: { if (enabled) change(); })
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x202A3C, 0xF2F6FC)), radius: 12)
+        shadow(color: checked && !daffy_background ? fc::rgb(0x465791, dark ? 0.20f : 0.12f) : clear(), radius: 12, blur: 10)
+        transition(enabled: motion, shadow_color: TweenSpec::ease_out(0.55))
+        if (motion && !daffy_background) {
+            ProxySkyLayer(target: fc::sky_mode(checked, global_mode, tun_enabled))
+        }
+        node {
+            layout(width: .fill, height: .fill, pad_x: narrow ? 11 : 15)
+            linear(axis: .horizontal, cross: .center, gap: narrow ? 8 : 11)
+            paint(color: down ? fc::rgb(0x000000, 0.07) : over ? fc::rgb(0x559DFF, 0.055) : clear(), radius: 12)
+            border(width: ring ? 1.5f : 1.f, radius: 12,
+                   color: ring ? blue(dark) : daffy_background ? page_panel_edge(dark, true) :
+                                      motion ? fc::rgb(dark ? 0xEBEDFF : 0x364279, over ? .26f : .13f)
+                                      : checked ? tone(dark, 0x579BF4, 0x83B9F8)
+                                      : over ? tone(dark, 0x587295, 0xB3C9E6) : tone(dark, 0x324058, 0xDEE7F4))
+            transition(enabled: motion, border_color: TweenSpec::linear(0.18), background_color: TweenSpec::linear(0.12))
+            node {
+                layout(width: narrow ? 32 : 38, height: narrow ? 32 : 38)
+                stack(h: .center, v: .center)
+                paint(color: motion ? fc::rgb(0xFFFFFF, dark ? .14f : .56f)
+                                    : checked ? tone(dark, 0x25558C, 0xC8E1FF) : tone(dark, 0x2C3B54, 0xE3EBF9), radius: 19)
+                transition(enabled: motion, background_color: TweenSpec::linear(0.18))
+                node {
+                    layout(width: narrow ? 19 : 22, height: narrow ? 19 : 22)
+                    image(source: fc::proxy_power(), tint: checked ? tone(dark, 0x9DE7FF, 0x1362B9) : tone(dark, 0xB4CAE9, 0x547198))
+                }
+            }
+            Column(grow: 1, gap: 5, cross: .start) {
+                Label(value: fc::tr(lang, "home.systemProxy"), size: 15.5f, weight: 600)
+                Row(gap: 6) {
+                    if (proxy_state.pending && motion) { BusyIndicator(size: 12, color: blue(dark)) }
+                    else { StatusLight(active: checked) }
+                    Label(value: !checked && proxy_state.prepare != fc::PreparePhase::ready ?
+                                 prepare_caption(lang, proxy_state.missing_core ? fc::PreparePhase::missing_core : proxy_state.prepare) :
+                                 proxy_state.pending ? fc::tr(lang, checked ? "live.switching" : "live.starting") :
+                                 proxy_state.mismatch ? fc::tr(lang, "live.mismatch") :
+                                 checked ? fc::tr(lang, "home.turnOff") : fc::tr(lang, "home.turnOn"), size: 12,
+                          color: proxy_state.mismatch ? tone(dark, 0xFFBA60, 0xA75A00) :
+                                 motion ? tone(dark, 0xD6E4FF, 0x374966)
+                                        : checked ? tone(dark, 0xB7DAF5, 0x275B86) : sub(dark))
+                }
+            }
+            SwitchTrack(checked: checked)
+        }
+    }
+}
+
+
+@View SwitchRow {
+    @Context dark: Bool = true
+    let glyph: fc::Glyph
+    let inset: Float = 0
+    let topic: String
+    let title: String
+    let checked: Bool
+    let enabled: Bool = true
+    @Event change: () -> Void
+    node {
+        input(enabled: enabled)
+        layer(opacity: enabled ? 1.f : .48f)
+        Action(width: .fill, height: 38, start: true, pad_x: inset, gap: 10, run: { if (enabled) change(); }) {
+            Icon(glyph: glyph, size: 17)
+            Row(gap: 4) {
+                Label(value: title, color: tone(dark, 0xCFD9EC, 0x354865))
+                HelpTip(topic: topic)
+            }
+            Spacer()
+            SwitchTrack(checked: checked)
+        }
+    }
+}
+
+
+@View ModeTab {
+    @Context dark: Bool = true
+    let title: String
+    let active: Bool
+    @Event choose: () -> Void
+    Action(grow: 1, height: 30, radius: 7, hover: fc::rgb(0x559DFF, 0.075),
+           press: fc::rgb(0x559DFF, 0.14), run: { choose(); }) {
+        Label(value: title, size: 13, color: active ? tone(dark, 0xA4CEFF, 0x1D64C5) : sub(dark),
+              weight: active ? 600 : 400)
+    }
+}
+
+@View ModeBar {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let selected: fc::ProxyMode
+    let slot_width: Float
+    @Event mode: (fc::ProxyMode) -> Void
+
+    node {
+        layout(width: .fill, height: 36, pad: 3)
+        stack(h: .start, v: .center)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x101724, 0xEDF2F9)), radius: 9)
+        border(color: glass_edge(dark, daffy_background, clear()), radius: 9, width: 1)
+        node {
+            layout(width: slot_width, height: 30)
+            paint(color: daffy_background ? fc::rgb(dark ? 0x265292 : 0xFFFFFF, .64f) : tone(dark, 0x2B446D, 0xFFFFFF), radius: 7)
+            shadow(color: fc::rgb(0x0A1C44, 0.13), blur: 4, radius: 7)
+            transform(translate_x: selected == fc::ProxyMode::rule ? 0.f :
+                      selected == fc::ProxyMode::global ? slot_width : slot_width * 2.f)
+            transition(enabled: motion, translate_x: TweenSpec::ease_out(0.16))
+            hit_test(policy: .none)
+        }
+        Row(width: .fill, height: 30) {
+            ModeTab(title: fc::tr(lang, "home.mode.rule"), active: selected == fc::ProxyMode::rule, choose: { mode(fc::ProxyMode::rule); })
+            ModeTab(title: fc::tr(lang, "home.mode.global"), active: selected == fc::ProxyMode::global, choose: { mode(fc::ProxyMode::global); })
+            ModeTab(title: fc::tr(lang, "home.mode.direct"), active: selected == fc::ProxyMode::direct, choose: { mode(fc::ProxyMode::direct); })
+        }
+    }
+}
+
+@View Network {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context proxy_state: fc::ProxyActivity = fc::ProxyActivity{}
+    let home: fc::Home
+    let wide: Float
+    @Event config: () -> Void
+    @Event setup: () -> Void
+    @Event system: () -> Void
+    @Event tun: () -> Void
+    @Event mode: (fc::ProxyMode) -> Void
+    Pane(width: wide, height: .fill, grow: 0, inner: wide < 300 ? 16 : 20) {
+        Row(width: .fill, height: 27) {
+            SectionTitle(title: fc::tr(lang, "home.network"), glyph: fc::Glyph::globe)
+            Spacer()
+            Action(height: 26, gap: 3, run: { config(); }) {
+                Label(value: fc::tr(lang, "home.nodeRules"), color: blue(dark), size: 13)
+                Icon(glyph: fc::Glyph::right, color: blue(dark), size: 14)
+            }
+        }
+        Spacer(height: tight(window) ? 8 : 12)
+        ProxyTarget(checked: home.system_proxy, global_mode: home.mode == fc::ProxyMode::global, tun_enabled: home.tun,
+                    narrow: wide < 300, enabled: !proxy_state.pending && (home.system_proxy || proxy_state.prepare != fc::PreparePhase::preparing),
+                    change: {
+                        if (home.system_proxy || (proxy_state.prepare == fc::PreparePhase::ready && !proxy_state.missing_core)) system();
+                        else setup();
+                    })
+        Spacer()
+        Row(height: 22) { Label(value: fc::tr(lang, "home.mode.title"), size: 14, weight: 600) }
+        Spacer(height: 8)
+        ModeBar(selected: home.mode, slot_width: (wide - (wide < 300 ? 32.f : 40.f) - 6.f) / 3.f,
+                mode: { (value) => mode(value); })
+        Spacer(height: 7)
+        Row(height: 18) {
+            Label(value: home.mode == fc::ProxyMode::rule ? fc::tr(lang, "home.mode.ruleHint") :
+                         home.mode == fc::ProxyMode::global ? fc::tr(lang, "home.mode.globalHint") : fc::tr(lang, "home.mode.directHint"),
+                  size: 12, color: sub(dark))
+        }
+        Spacer()
+        HomeDivider()
+        Spacer(height: tight(window) ? 5 : 9)
+        SwitchRow(title: fc::tr(lang, "home.tun"), topic: "tun", glyph: fc::Glyph::shield, inset: wide < 300 ? 11 : 15,
+                  checked: home.tun, enabled: !proxy_state.pending && (home.tun || proxy_state.prepare != fc::PreparePhase::preparing),
+                  change: {
+                      if (home.tun || (proxy_state.prepare == fc::PreparePhase::ready && !proxy_state.missing_core)) tun();
+                      else setup();
+                  })
+    }
+}
+
+@View SubscriptionMenu {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    let directory: fc::NodeDirectory
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let home: fc::Home
+    @Event dismiss: () -> Void
+    @Event edit: (fc::Home) -> Void
+    node {
+        popover(attach: .parent, placement: .bottom_right, flip: true, kind: .transient,
+                on_dismiss: { dismiss(); })
+        layout(width: 330, pad: 11)
+        linear(axis: .vertical, gap: 5, cross: .stretch)
+        paint(color: panel_bg(dark), radius: 11)
+        border(width: 1, radius: 11, color: line_color(dark))
+        shadow(color: fc::rgb(0x061834, dark ? 0.34f : 0.15f), blur: 18, radius: 11)
+        if (directory.remote.size() > 2) {
+            SourceTabs(rail: fc::SourceRail(308, int(directory.remote.size()), false),
+                       sources: directory.remote, profiles: directory.profiles, selected: home.subscription,
+                       pick: { (id) => edit(fc::select_subscription(home, id)); })
+        } else {
+            Row(width: .fill, height: 34, gap: 6) {
+                for (idx in directory.remote) key(idx) {
+                    Action(height: 32, grow: 1, normal: home.subscription == idx ? tone(dark, 0x263F64, 0xE6F0FF) : clear(),
+                           run: { edit(fc::select_subscription(home, idx)); }) {
+                        Label(value: fc::subscription_label(lang, directory.profile(idx)), weight: 600, size: 13,
+                              color: home.subscription == idx ? blue(dark) : sub(dark))
+                    }
+                }
+            }
+        }
+        Spacer(height: 2)
+        HomeDivider()
+        if (directory.count(home.subscription) == 0) {
+            Row(width: .fill, height: 37, gap: 8, main: .center) {
+                Icon(glyph: fc::Glyph::info, size: 15, color: sub(dark))
+                Label(value: fc::tr(lang, "feed.unlinked"), size: 13, color: sub(dark))
+            }
+        } else {
+            ScrollView(height: std::min(tight(window) ? 149 : 205, directory.count(home.subscription) * 42 - 5),
+                       chain: false, elastic: motion, gap: 5, show_bars: true) {
+                for (row in directory.rows(home.subscription, false)) key(row.endpoint.id) {
+                    Action(width: .fill, height: 37, start: true, pad_x: 13, gap: 10, run: {
+                        if (!fc::home_proxy().allow_change(feedback)) return;
+                        const auto next = fc::select_endpoint(home, row.endpoint.id);
+                        edit(next);
+                        if (next.saved) dismiss();
+                    }) {
+                        Label(value: row.endpoint.code, size: 12, color: blue(dark), weight: 600)
+                        Label(value: fc::endpoint_label(lang, row.endpoint), size: 13.5)
+                        Spacer()
+                        if (home.yaml_target.empty() && home.selected >= 0 && home.active_group.empty() && fc::endpoints()[home.selected].id == row.endpoint.id) {
+                            Icon(glyph: fc::Glyph::check, color: blue(dark), size: 16)
+                        }
+                        Label(value: fc::latency_text(row.endpoint.delay), color: latency_color(dark, row.endpoint.delay), size: 12)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View SubscriptionUsage {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::Subscription
+    @Event details: () -> Void
+    Column(width: .fill) {
+        if (profile.needs_link()) {
+            Spacer(height: 11)
+            Action(width: .fill, height: 36, pad_x: 10, gap: 7, radius: 8,
+                   normal: glass_fill(dark, daffy_background, tone(dark, 0x203658, 0xE6F0FF)), run: { details(); }) {
+                Label(value: fc::tr(lang, "feed.nameOnly"), size: 12.5, color: sub(dark))
+                Spacer()
+                Label(value: fc::tr(lang, "feed.complete"), size: 13, weight: 600, color: blue(dark))
+                Icon(glyph: fc::Glyph::right, size: 14, color: blue(dark))
+            }
+        } else {
+            Spacer(height: 11)
+            ProgressBar(value: profile.fraction(), height: 7, track_color: tone(dark, 0x2D384E, 0xE5EDF9), fill_color: tone(dark, 0x5896FF, 0x367FF9))
+            Spacer(height: 9)
+            Row(width: .fill, height: 20, gap: 4) {
+                Label(value: profile.usage_text(), weight: 600, color: tone(dark, 0xD7E4F9, 0x304568), size: 13)
+                Label(value: "/ " + profile.total_text(), color: sub(dark), size: 13)
+                Spacer()
+                Label(value: profile.percent(), color: blue(dark), size: 13, weight: 600)
+            }
+        }
+    }
+}
+
+@View Subscription {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let home: fc::Home
+    let profile: fc::Subscription
+    let narrow: Bool
+    @Event details: () -> Void
+    @Event edit: (fc::Home) -> Void
+    if (home.subscription == fc::local_source) {
+        Pane(width: .fill) {
+            Row(width: .fill, height: 27) {
+                SectionTitle(title: fc::tr(lang, "home.subscription"), glyph: fc::Glyph::server)
+            }
+            Spacer()
+            Row(width: .fill, height: 26) {
+                Label(value: fc::tr(lang, "feed.none"), size: narrow ? 14 : 16, weight: 600)
+            }
+            Spacer(height: 11)
+            Action(width: .fill, height: 36, pad_x: 10, gap: 7, radius: 8,
+                   normal: glass_fill(dark, daffy_background, tone(dark, 0x203658, 0xE6F0FF)), run: { details(); }) {
+                Label(value: fc::tr(lang, "feed.emptyHint"), size: 12.5, color: sub(dark))
+                Spacer()
+                Label(value: fc::tr(lang, "home.node.import"), size: 13, weight: 600, color: blue(dark))
+                Icon(glyph: fc::Glyph::right, size: 14, color: blue(dark))
+            }
+            Spacer(height: 6)
+        }
+    } else {
+        SubscriptionCard(home: home, profile: profile, narrow: narrow,
+                         details: { details(); }, edit: { (next) => edit(next); })
+    }
+}
+
+@View SubscriptionCard {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let home: fc::Home
+    let profile: fc::Subscription
+    let narrow: Bool
+    @Event details: () -> Void
+    @Event edit: (fc::Home) -> Void
+    @State opened: Bool = false
+    @State refreshed: Int = -1
+    @Context feed_status: fc::feed::Status = fc::feed::Status{}
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @State request: Int = 0
+    Pane(width: .fill) {
+        node {
+            timer(enabled: refreshed >= 0, restart: refreshed, delay_ms: 1700, on_timeout: { refreshed = -1; })
+        }
+        node {
+            timer(enabled: request > 0 && feed_status.ticket >= request && !feed_status.busy, delay_ms: 0, on_timeout: {
+                if (feed_status.ticket == request && feed_status.error.empty()) {
+                    refreshed = feed_status.source;
+                }
+                request = 0;
+            })
+        }
+        Row(width: .fill, height: 27) {
+            SectionTitle(title: narrow ? fc::tr(lang, "home.subscriptionShort") : fc::tr(lang, "home.subscription"),
+                         glyph: fc::Glyph::server)
+            Spacer()
+            if (profile.real()) {
+                Tooltip(text: feed_status.refreshing(home.subscription) ? fc::tr(lang, "feed.cancel") :
+                             profile.unsupported_links > 0 ? fc::tf(lang, "feed.cachedUnsupported", profile.unsupported_links) :
+                             fc::tr(lang, profile.from_file ? "feed.reloadFile" : "feed.refresh")) {
+                    Action(height: 26, gap: 5, run: {
+                        if (feed_status.refreshing(home.subscription)) fc::feed::service().cancel(feed_status.ticket);
+                        else {
+                            refreshed = -1;
+                            request = fc::feed::service().refresh(home.subscription);
+                            if (!request) feedback.warning("notice.busy");
+                        }
+                    }) {
+                        Icon(glyph: feed_status.refreshing(home.subscription) ? fc::Glyph::close :
+                             profile.unsupported_links > 0 ? fc::Glyph::info :
+                             refreshed == home.subscription ? fc::Glyph::check : fc::Glyph::reload,
+                             color: profile.unsupported_links > 0 ? tone(dark, 0xFFC169, 0xAB6011) : blue(dark), size: 14)
+                        Label(value: fc::tr(lang, feed_status.refreshing(home.subscription) ? "home.refreshing" :
+                              profile.unsupported_links > 0 ? "feed.review" :
+                              refreshed == home.subscription ? "home.node.updated" : "home.refresh"),
+                              color: profile.unsupported_links > 0 ? tone(dark, 0xFFC169, 0xAB6011) : blue(dark), size: 13)
+                    }
+                }
+                Spacer(width: 12)
+            }
+            Action(height: 26, gap: 3, run: { details(); }) {
+                Label(value: fc::tr(lang, "home.manage"), color: blue(dark), size: 13)
+                Icon(glyph: fc::Glyph::right, color: blue(dark), size: 14)
+            }
+        }
+        Spacer()
+        Row(width: .fill, height: 26) {
+            node {
+                stack(h: .start, v: .center)
+                Action(height: 26, gap: 6, run: { opened = !opened; }) {
+                    node {
+                        layout(max_width: narrow ? 134 : 232)
+                        Label(value: fc::subscription_label(lang, profile), size: narrow ? 14 : 16, weight: 600)
+                    }
+                    node {
+                        layout(width: 14, height: 14)
+                        stack(h: .center, v: .center)
+                        transform(rotation_deg: opened ? -90.f : 90.f)
+                        Icon(glyph: fc::Glyph::right, color: blue(dark), size: 14)
+                    }
+                }
+                if (opened) {
+                    SubscriptionMenu(home: home, directory: fc::NodeDirectory(home.catalog_revision, home.delay_revision),
+                                     dismiss: { opened = false; }, edit: { (next) => edit(next); })
+                }
+            }
+            Spacer()
+            Label(value: profile.needs_link() ? fc::tr(lang, "feed.unlinked") : profile.expires.empty() ? fc::tr(lang, "feed.expiry") : fc::tf(lang, "home.expires", profile.expires), color: sub(dark), size: narrow ? 11.5 : 13)
+        }
+        SubscriptionUsage(profile: profile, details: { details(); })
+        Spacer(height: 6)
+    }
+}

@@ -1,0 +1,268 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "config_dialog.jmn"
+import "config_fakeip.jmn"
+import "network_visuals.jmn"
+import cpp "config_demo.h"
+
+// Pair a stable view ID with its current YAML index. Draw the moving row last
+// while it crosses its neighbour, then restore the natural focus order.
+func dns_slots(count: Int, ids: List<Int>, front: Int) -> List<std::pair<Int, Int>> {
+    std::vector<std::pair<int, int>> slots;
+    for (int i = 0; i < count; ++i)
+        slots.emplace_back(int(ids.size()) == count ? ids[i] : i, i);
+    if (front >= 0 && front < count)
+        std::rotate(slots.begin() + front, slots.begin() + front + 1, slots.end());
+    return slots;
+}
+
+func dns_entry_type(lang: fc::Language, server: String) -> String {
+    if (server == "system") return fc::tr(lang, "config.dns.system");
+    if (server.starts_with("https://")) return "DoH";
+    if (server.starts_with("tls://")) return "DoT";
+    if (server.starts_with("quic://")) return "DoQ";
+    return server.find(':') == server.npos ? "IPv4" : "IPv6";
+}
+
+@View DnsMoveButton {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let up: Bool
+    let enabled: Bool
+    @Event run: () -> Void
+    if (enabled) {
+        Tooltip(text: up ? fc::tr(lang, "config.action.move_up") : fc::tr(lang, "config.action.move_down")) {
+            Action(width: 30, height: 30, run: { run(); }) {
+                Icon(glyph: up ? fc::Glyph::up : fc::Glyph::down, size: 16)
+            }
+        }
+    } else {
+        Stack(width: 30, height: 30) {
+            Icon(glyph: up ? fc::Glyph::up : fc::Glyph::down, size: 16, color: tone(dark, 0x414D61, 0xC8D3E4))
+        }
+    }
+}
+
+@View DnsEntryRow {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let server: String
+    let index: Int
+    let lifted: Bool
+    @Event edit: () -> Void
+    Action(width: .fill, height: tight(window) ? 44 : 52, pad_x: 8, gap: 12, start: true,
+           normal: lifted ? tone(dark, 0x243859, 0xEAF2FF) : daffy_background ? clear() : panel_bg(dark), run: { edit(); }) {
+        node {
+            layout(width: 29, height: 29)
+            stack(h: .center, v: .center)
+            paint(color: tone(dark, 0x223553, 0xEAF2FF), radius: 8)
+            Label(value: std::to_string(index + 1), color: blue(dark), size: 13, weight: 600)
+        }
+        Column(grow: 1, cross: .start) {
+            Label(value: server == "system" ? fc::tr(lang, "config.dns.system_server") : server.substr(0, server.find_first_of("?#")),
+                  size: 14, weight: 500)
+        }
+        node {
+            layout(height: 23, pad_x: 8)
+            stack(h: .center, v: .center)
+            paint(color: tone(dark, 0x203A39, 0xE0F7F1), radius: 6)
+            Label(value: dns_entry_type(lang, server), size: 12, color: green(dark), weight: 500)
+        }
+        Icon(glyph: fc::Glyph::right, size: 15)
+    }
+}
+
+@View DnsEntries {
+    @Context motion: Bool = true
+    let servers: List<String>
+    let pitch: Float
+    @Event edit: (Int) -> Void
+    @Event move: (Int, Int) -> Void
+    @State ids: List<Int> = std::vector<int>{}
+    @State front: Int = -1
+    @State revision: Int = 0
+    node {
+        layout(width: .fill, height: pitch * servers.size())
+        stack(h: .stretch, v: .start)
+        timer(enabled: front >= 0, restart: revision, delay_ms: 350, on_timeout: { front = -1; })
+        // Arrows stay at the original hit targets even during rapid reversals.
+        Column(width: .fill) {
+            for (i in option_indices(int(servers.size()))) key(i) {
+                DnsArrows(index: i, count: int(servers.size()), tall: pitch - 1, move: { (to) =>
+                    if (motion) {
+                        auto keys = ids.size() == servers.size() ? ids : option_indices(int(servers.size()));
+                        std::swap(keys[i], keys[to]);
+                        ids = std::move(keys);
+                        front = to;
+                        revision = revision + 1;
+                    }
+                    move(i, to);
+                })
+                Hairline()
+            }
+        }
+        for (slot in dns_slots(int(servers.size()), ids, front)) key(slot.first) {
+            node {
+                layout(width: .fill, margin_right: 68, height: pitch - 1)
+                stack(h: .stretch, v: .center)
+                transform(translate_y: slot.second * pitch)
+                transition(enabled: motion && front >= 0, translate_y: SpringSpec{495.f, 42.f})
+                DnsEntryRow(server: servers[slot.second], index: slot.second, lifted: motion && front == slot.second,
+                            edit: { edit(slot.second); })
+            }
+        }
+    }
+}
+
+@View DnsArrows {
+    let index: Int
+    let count: Int
+    let tall: Float
+    @Event move: (Int) -> Void
+    Row(width: .fill, height: tall, gap: 4, main: .end) {
+        DnsMoveButton(up: true, enabled: index > 0, run: { move(index - 1); })
+        DnsMoveButton(up: false, enabled: index + 1 < count, run: { move(index + 1); })
+    }
+}
+
+@View DnsEntryDialog {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let adding: Bool
+    let last: Bool
+    let value: String
+    let warning: String
+    @Event revise: (String) -> Void
+    @Event apply: (Bool) -> Void
+    @Event close: () -> Void
+    @State confirming: Bool = false
+    let accepted: Bool
+    @State closing: Bool = false
+    ConfigDialog(max_width: 480, pad: 22, gap: 16, closing: closing || accepted, retired: { close(); }) {
+        header { SectionTitle(title: adding ? fc::tr(lang, "config.dns.add") : fc::tr(lang, "config.dns.edit"), glyph: fc::Glyph::globe) }
+        Column(width: .fill, gap: 9) {
+            Label(value: fc::tr(lang, "config.dns.address"), size: 13.5, weight: 600)
+            TextField(value: value, clearable: true, autofocus: true, select_on_focus: true,
+                      placeholder: fc::tr(lang, "config.dns.hint"),
+                      on_change: { (v) => confirming = false; revise(v); }, on_submit: { (v) => apply(false); })
+            if (confirming) {
+                Label(value: last ? fc::tr(lang, "config.dns.remove_last") : fc::tr(lang, "config.dns.confirm_remove"),
+                      size: 12.5, color: tone(dark, 0xFF9673, 0xBB4625))
+            } else if (!warning.empty()) {
+                Label(value: warning, size: 12.5, color: tone(dark, 0xFF9673, 0xBB4625))
+            } else {
+                Label(value: fc::tr(lang, "config.dns.help"), size: 12.5, color: sub(dark))
+            }
+        }
+        footer {
+            Row(width: .fill, gap: 10, height: 34) {
+                if (!adding) {
+                    Action(height: 34, pad_x: 10, run: { if (confirming) apply(true); else confirming = true; }) {
+                        Label(value: confirming ? fc::tr(lang, "config.action.confirm_delete") : fc::tr(lang, "config.action.delete"), size: 13.5, color: tone(dark, 0xFF917D, 0xC34034))
+                    }
+                }
+                Spacer()
+                Action(width: 74, height: 34, normal: tone(dark, 0x273348, 0xEDF2F9), run: { closing = true; }) {
+                    Label(value: fc::tr(lang, "config.action.cancel"), size: 13.5, weight: 500)
+                }
+                Action(width: 88, height: 34, normal: fc::rgb(0x3578EF), hover: fc::rgb(0x478AFF), run: { apply(false); }) {
+                    Label(value: adding ? fc::tr(lang, "config.action.add") : fc::tr(lang, "config.action.save"), size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+                }
+            }
+        }
+    }
+}
+
+@View ConfigDnsHeader {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::mihomo::Profile
+    let wide: Float
+    @Event change: (fc::mihomo::Profile) -> Void
+    @Event add: () -> Void
+    Row(width: .fill, height: 36, gap: 10) {
+        SectionTitle(title: fc::tr(lang, "config.dns.title"), glyph: fc::Glyph::globe)
+        if (wide >= 620) { Label(value: "dns.nameserver", color: sub(dark), size: 12.5, family: "Consolas") }
+        Spacer()
+        Action(height: 34, pad_x: 6, gap: 10, run: {
+            auto next = profile;
+            next.dns_enabled = !next.dns_enabled;
+            if (next.dns_enabled && next.dns.empty()) next.dns.push_back("system");
+            change(next);
+        }) {
+            Label(value: fc::tr(lang, "config.dns.enable"), size: 13)
+            SwitchTrack(checked: profile.dns_enabled)
+        }
+        Action(height: 32, gap: 4, pad_x: 11, normal: tone(dark, 0x233D62, 0xE3EFFF),
+               run: { add(); }) {
+            Label(value: "＋", size: 16, weight: 600, color: blue(dark))
+            Label(value: fc::tr(lang, "config.dns.add_short"), size: 13, weight: 600, color: blue(dark))
+        }
+    }
+}
+
+@View ConfigDns {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::mihomo::Profile
+    let wide: Float
+    @Event change: (fc::mihomo::Profile) -> Void
+    @State bar: ScrollMetrics
+    @State form_id: Int = 0
+    @State editing: Int = -2
+    @State accepted: Bool = false
+    @State draft: String = ""
+    @State warning: String = ""
+    Column(width: .fill, height: .fill, gap: tight(window) ? 8 : 12) {
+        ConfigDnsHeader(profile: profile, wide: wide, change: { (next) => change(next); },
+                        add: { draft = ""; warning = ""; editing = -1; })
+        DnsMode(profile: profile, wide: wide, change: { (next) => change(next); })
+        if (profile.dns.empty()) {
+            Column(width: .fill, grow: 1, main: .center, cross: .center, gap: 12) {
+                Icon(glyph: fc::Glyph::globe, size: 30)
+                Label(value: fc::tr(lang, "config.dns.empty"), color: sub(dark), size: 13)
+            }
+        } else {
+            Label(value: profile.dns_enabled ? fc::tr(lang, "config.dns.reorder") :
+                         fc::tr(lang, "config.dns.disabled"), color: sub(dark), size: 12.5)
+            Hairline()
+            DetailGrid(columns: 1, row_gap: 0, bar: bar, change: { (m) => bar = m; }) {
+                DnsEntries(servers: profile.dns, pitch: tight(window) ? 53 : 63,
+                           edit: { (i) => draft = profile.dns[i]; warning = ""; editing = i; },
+                           move: { (i,to) =>
+                               auto next = profile;
+                               std::swap(next.dns[i], next.dns[to]);
+                               change(next);
+                           })
+            }
+        }
+        if (editing >= -1) {
+            for (ticket in std::array{form_id}) key(ticket) {
+                DnsEntryDialog(accepted: accepted, adding: editing == -1, last: profile.dns_enabled && profile.dns.size() == 1,
+                               value: draft, warning: warning, revise: { (v) => draft = v; warning = ""; },
+                               close: { form_id = form_id + 1; editing = -2; accepted = false; }, apply: { (remove) =>
+                    auto next = profile;
+                    auto& servers = next.dns;
+                    if (remove) {
+                        if (editing < 0 || editing >= int(servers.size())) return;
+                        servers.erase(servers.begin() + editing);
+                        if (servers.empty()) next.dns_enabled = false;
+                    } else {
+                        if (draft.empty()) { warning = fc::tr(lang, "config.dns.required"); return; }
+                        for (int i = 0; i < int(servers.size()); ++i) {
+                            if (i != editing && servers[i] == draft) { warning = fc::tr(lang, "config.dns.duplicate"); return; }
+                        }
+                        if (editing == -1) servers.push_back(draft);
+                        else servers.at(editing) = draft;
+                    }
+                    warning = fc::mihomo::validate(next);
+                    if (!warning.empty()) return;
+                    accepted = true;
+                    change(next);
+                })
+            }
+        }
+    }
+}

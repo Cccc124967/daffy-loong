@@ -1,0 +1,163 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "config_dialog.jmn"
+import cpp "config_demo.h"
+
+func config_rule_seed(profile: fc::mihomo::Profile, index: Int) -> fc::mihomo::Rule {
+    if (index >= 0 && index < int(profile.rules.size())) return profile.rules[index];
+    return {"DOMAIN-SUFFIX", "", "@direct"};
+}
+
+func config_rule_types() -> List<String> {
+    return {"DOMAIN-SUFFIX", "DOMAIN", "DOMAIN-KEYWORD", "GEOIP", "IP-CIDR", "IP-CIDR6", "DST-PORT"};
+}
+
+func config_rule_hint(lang: fc::Language, kind: String) -> String {
+    if (kind == "GEOIP") return fc::tf(lang, "config.rule.example", "CN");
+    if (kind == "IP-CIDR") return fc::tf(lang, "config.rule.example", "192.168.0.0/16");
+    if (kind == "IP-CIDR6") return fc::tf(lang, "config.rule.example", "2001:db8::/32");
+    if (kind == "DST-PORT") return fc::tf(lang, "config.rule.example", "443");
+    if (kind == "DOMAIN-KEYWORD") return fc::tf(lang, "config.rule.example", "example");
+    return kind == "DOMAIN" ? fc::tf(lang, "config.rule.example", "www.example.com") : fc::tf(lang, "config.rule.example", "example.com");
+}
+
+func config_rule_ip(kind: String) -> Bool {
+    return kind == "GEOIP" || kind == "IP-CIDR" || kind == "IP-CIDR6";
+}
+
+@View ConfigRuleFields {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::mihomo::Profile
+    let rule: fc::mihomo::Rule
+    @Event revise: (fc::mihomo::Rule) -> Void
+    @Event save: () -> Void
+    Column(width: .fill, gap: 14) {
+        if (rule.type == "MATCH") {
+            Label(value: fc::tr(lang, "config.rule.fallback_hint"), color: sub(dark), size: 13)
+        } else {
+            Column(width: .fill, gap: 6) {
+                Label(value: fc::tr(lang, "config.rule.type"), size: 13, weight: 600)
+                Select(items: config_rule_types(), value: rule.type, max_visible: 6,
+                       on_change: { (v) =>
+                           auto next = rule;
+                           next.type = v;
+                           if (!config_rule_ip(v)) next.no_resolve = false;
+                           revise(next);
+                       })
+            }
+            Column(width: .fill, gap: 6) {
+                Label(value: fc::tr(lang, "config.rule.match"), size: 13, weight: 600)
+                TextField(value: rule.value, clearable: true, autofocus: true,
+                          placeholder: config_rule_hint(lang, rule.type),
+                          on_change: { (v) => auto next = rule; next.value = v; revise(next); },
+                          on_submit: { (v) => save(); })
+            }
+        }
+        Column(width: .fill, gap: 6) {
+            Label(value: fc::tr(lang, "config.rule.policy"), size: 13, weight: 600)
+            ConfigSelect(choices: fc::rule_choices(lang, profile), selected: rule.target, pick: { (id) =>
+                auto next = rule;
+                next.target = id;
+                revise(next);
+            })
+        }
+        if (config_rule_ip(rule.type)) {
+            Row(gap: 4) {
+                Checkbox(checked: rule.no_resolve, label: fc::tr(lang, "config.rule.no_resolve"),
+                         on_change: { (v) => auto next = rule; next.no_resolve = v; revise(next); })
+                HelpTip(topic: "no_resolve")
+            }
+        }
+    }
+}
+
+@View ConfigRuleDialog {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::mihomo::Profile
+    let rule: fc::mihomo::Rule
+    let adding: Bool
+    let warning: String
+    @Event revise: (fc::mihomo::Rule) -> Void
+    @Event apply: (fc::mihomo::Rule, Bool) -> Void
+    @Event close: () -> Void
+    @State confirming: Bool = false
+    let accepted: Bool
+    @State closing: Bool = false
+    ConfigDialog(max_width: 464, pad: 22, gap: 16, closing: closing || accepted, retired: { close(); }) {
+        header {
+            Row(width: .fill, height: 30) {
+                SectionTitle(title: adding ? fc::tr(lang, "config.rule.add") : rule.type == "MATCH" ? fc::tr(lang, "config.rule.edit_fallback") : fc::tr(lang, "config.rule.edit"),
+                             glyph: fc::Glyph::sliders)
+                Spacer()
+                Action(width: 30, height: 30, run: { closing = true; }) {
+                    Icon(glyph: fc::Glyph::close, size: 17)
+                }
+            }
+        }
+        ConfigRuleFields(profile: profile, rule: rule,
+                         revise: { (v) => confirming = false; revise(v); },
+                         save: { apply(rule, false); })
+        footer {
+            if (!warning.empty()) {
+                Text(content: warning, color: tone(dark, 0xFF9673, 0xBB4625), size: 13.f)
+                Spacer(height: 12)
+            }
+            Hairline()
+            Spacer(height: 14)
+            Row(width: .fill, height: 35, gap: 10) {
+                if (!adding && rule.type != "MATCH") {
+                    Action(height: 35, pad_x: 10, run: {
+                        if (confirming) apply(rule, true);
+                        else confirming = true;
+                    }) {
+                        Label(value: confirming ? fc::tr(lang, "config.action.confirm_delete") : fc::tr(lang, "config.action.delete"), size: 13.5, color: tone(dark, 0xFF917D, 0xC34034))
+                    }
+                }
+                Spacer()
+                Action(width: 74, height: 35, normal: tone(dark, 0x273348, 0xEDF2F9), run: { closing = true; }) {
+                    Label(value: fc::tr(lang, "config.action.cancel"), size: 13.5, weight: 500)
+                }
+                Action(width: 88, height: 35, normal: fc::rgb(0x3578EF),
+                       hover: fc::rgb(0x478AFF), press: fc::rgb(0x2867CB), run: { apply(rule, false); }) {
+                    Label(value: adding ? fc::tr(lang, "config.action.add") : fc::tr(lang, "config.action.save"), size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+                }
+            }
+        }
+    }
+}
+
+@View ConfigRuleEdit {
+    let profile: fc::mihomo::Profile
+    let index: Int
+    @Event change: (fc::mihomo::Profile) -> Void
+    @Event close: () -> Void
+    @State draft: fc::mihomo::Rule = fc::mihomo::Rule{}
+    @State warning: String = ""
+    @State accepted: Bool = false
+    ConfigRuleDialog(profile: profile, accepted: accepted, adding: index < 0, warning: warning,
+                     rule: draft.type.empty() ? config_rule_seed(profile, index) : draft,
+                     revise: { (v) => draft = v; warning = ""; },
+                     close: { close(); },
+                     apply: { (rule, remove) =>
+                         auto candidate = profile;
+                         auto& rows = candidate.rules;
+                         if (index == -1 && !remove) {
+                             const bool fallback = !rows.empty() && rows.back().type == "MATCH";
+                             rows.insert(fallback ? rows.end() - 1 : rows.end(), rule);
+                         } else if (index >= 0 && index < int(rows.size())) {
+                             if (rows[index].type == "MATCH") {
+                                 if (remove) return;
+                                 rows[index].target = rule.target;
+                             } else if (remove) rows.erase(rows.begin() + index);
+                             else rows[index] = rule;
+                         } else return;
+                         warning = fc::mihomo::validate(candidate);
+                         if (!warning.empty()) return;
+                         draft = rule;
+                         accepted = true;
+                         change(candidate);
+                     })
+}

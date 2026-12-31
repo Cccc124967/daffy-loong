@@ -1,0 +1,8 @@
+{
+  "conflictReport.ports": "候选端口未预留，使用前请重新检查。",
+  "conflictReport.findings": "检测明细 · {}",
+  "conflictReport.blocked": "阻断",
+  "conflictReport.warning": "警告",
+  "conflictReport.notice": "提示",
+  "conflictReport.more": "查看更多（剩余 {} 项）"
+}

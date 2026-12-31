@@ -1,0 +1,592 @@
+import "std"
+import cpp "i18n.h"
+import cpp "title_feedback.h"
+import "base.jmn"
+import "network_visuals.jmn"
+import "stats_info.jmn"
+import "ip_checks.jmn"
+import cpp "ip_session.h"
+import cpp "card_finish.h"
+import cpp "traffic.h"
+import cpp "ip_card.h"
+import cpp "ip_report.h"
+import "ip_sources.jmn"
+
+@View IpBadge {
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    let title: String
+    let small: Bool
+    node {
+        layout(height: small ? 18 : 21, pad_x: small ? 5 : 7)
+        stack(h: .center, v: .center)
+        paint(color: glass_fill(dark, daffy_background, fc::rgb(0x254F72, 0.82f)), radius: 5)
+        border(color: glass_edge(dark, daffy_background, fc::rgb(0xC6E8FF, 0.18f)), radius: 5, width: 1)
+        Label(value: title, size: small ? 10.5 : 11.5, weight: 500, color: daffy_background ? ink(dark) : fc::rgb(0xF0F8FF))
+    }
+}
+
+@View IpBadges {
+    let data: fc::ip::Reading
+    let card: fc::IpLayout
+    Row(gap: card.narrow ? 4 : 6) {
+        IpBadge(title: data.network, small: card.narrow || card.short_photo)
+        if (!card.narrow && !data.kind.empty()) { IpBadge(title: data.kind, small: card.short_photo) }
+        IpBadge(title: data.family, small: card.narrow || card.short_photo)
+        if (!data.source().empty()) { IpBadge(title: data.source(), small: card.narrow || card.short_photo) }
+    }
+}
+
+@View IpIdentity {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    let note: String
+    let data: fc::ip::Reading
+    let card: fc::IpLayout
+    let code: String
+    @State copied: Int = 0
+    @State clicks: Int = 0
+    Column(grow: 1, height: .fill, main: .center, cross: .start, gap: card.short_photo ? 5 : 10) {
+        Row(gap: 6) {
+            node {
+                layout(max_width: card.address_width)
+                Label(value: data.address, family: "Segoe UI", weight: 700,
+                      size: card.narrow || card.short_photo || data.address.size() > 18 ? 18 : 24,
+                      color: daffy_background ? ink(dark) : fc::rgb(0xFFFFFF))
+            }
+            Tooltip(text: fc::tf(lang, "ip.copy", data.address)) {
+                Action(width: 24, height: 24, radius: 6,
+                       normal: card.narrow || data.address.size() > 13 ? glass_fill(dark, daffy_background, fc::rgb(0x061D39, 0.52f)) : clear(),
+                       hover: daffy_background ? fc::rgb(0x559DFF, 0.13f) : fc::rgb(0x254E75, 0.92f),
+                       press: daffy_background ? fc::rgb(0x559DFF, 0.22f) : fc::rgb(0x133D61, 0.94f), run: {
+                    copied = window.set_clipboard_text(data.address) ? 1 : -1;
+                    feedback.copied(copied == 1);
+                    clicks = clicks + 1;
+                }) {
+                    Icon(glyph: copied == 1 ? fc::Glyph::check : copied == -1 ? fc::Glyph::close : fc::Glyph::copy,
+                         size: 15, color: daffy_background ? (copied == 1 ? green(dark) : copied == -1 ? tone(dark, 0xFF9989, 0xC34034) : blue(dark)) :
+                                         fc::rgb(copied == 1 ? 0x71FFD1 : copied == -1 ? 0xFF9989 : 0xDBEEFF))
+                }
+            }
+        }
+        Row(width: .fill, gap: 7) {
+            node {
+                layout(width: 18, height: 13.5)
+                image(source: fc::flag(code), fit: .fill, radius: 2.5)
+                timer(enabled: copied != 0, restart: clicks, delay_ms: 1350, on_timeout: { copied = 0; })
+            }
+            Label(value: data.location, color: daffy_background ? ink(dark) : fc::rgb(0xF1F8FF), size: card.short_photo ? 12 : 13.5, weight: 500)
+            Icon(glyph: fc::Glyph::location, color: daffy_background ? blue(dark) : fc::rgb(0xA6DEFF), size: card.short_photo ? 14 : 16)
+            if (!note.empty()) { Label(value: note, color: daffy_background ? tone(dark, 0xFFD384, 0x955A0E) : fc::rgb(0xFFD384), size: 11.5, weight: 600) }
+        }
+        IpBadges(data: data, card: card)
+    }
+}
+
+@View IpScore {
+    @Context lang: fc::Language = fc::Language::zh
+    let data: fc::ip::Reading
+    let size: Float
+    let progress: Float
+    @State dial: fc::ScoreDial
+    Tooltip(text: fc::tr(lang, "ip.trust_tip")) {
+        node {
+            layout(width: size, height: size)
+            stack(h: .center, v: .center)
+            shadow(color: fc::rgb(0x001E43, 0.25f), blur: 10, offset_y: 3, radius: size / 2)
+            paint(color: fc::rgb(0x061D39, 0.84f), radius: size / 2)
+            border(color: fc::rgb(0xCBF9FF, 0.32f), width: 1, radius: size / 2)
+            image(source: dial.snapshot(progress * data.score, data.score), fit: .fill)
+            Column(cross: .center, main: .center) {
+                Label(value: data.score < 0 ? "—" : std::to_string(int(std::round(progress * data.score))),
+                      size: size * .325f, weight: 700, family: "Segoe UI", color: fc::rgb(0xFFFFFF))
+                Label(value: progress < .999f ? fc::tr(lang, "ip.checking") : data.grade,
+                      size: std::clamp(size * .12f, 10.f, 13.f),
+                      color: fc::rgb(fc::ip_accent(data.score)), weight: 600)
+                Spacer(height: size * .065f)
+            }
+        }
+    }
+}
+
+@View IpDetailHeading {
+    @Context dark: Bool = true
+    let title: String
+    let glyph: fc::Glyph
+    let small: Bool
+    Row(width: .fill, height: small ? 20 : 25, gap: small ? 5 : 7) {
+        Icon(glyph: glyph, size: small ? 15 : 18, color: blue(dark))
+        Label(value: title, size: small ? 13 : 15, weight: 600)
+    }
+    Spacer(height: small ? 2 : 6)
+}
+
+@View IpRisk {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let card: fc::IpLayout
+    let name: String
+    let hit: std::optional<Bool>
+    let ready: Bool
+    Row(width: .fill, grow: 1, gap: 3) {
+        Label(value: name, size: card.info_size, color: sub(dark))
+        Spacer()
+        node {
+            linear(axis: .horizontal, gap: card.brief ? 3 : 6, cross: .center)
+            layer(opacity: ready ? 1.f : 0.f)
+            transform(translate_y: ready ? 0.f : 3.f)
+            transition(enabled: motion, opacity: TweenSpec::ease_out(0.15), translate_y: TweenSpec::ease_out(0.18))
+            node {
+                layout(width: 6, height: 6)
+                paint(radius: 3, color: !hit.has_value() ? sub(dark) : hit.value() ? tone(dark, 0xFF917D, 0xC34034) : green(dark))
+            }
+            Label(value: !hit.has_value() ? (card.brief ? "—" : fc::tr(lang, "ip.verify")) : hit.value() ? fc::tr(lang, "ip.hit") : fc::tr(lang, "ip.safe"), size: card.info_size, weight: 500,
+                  color: !hit.has_value() ? sub(dark) : hit.value() ? tone(dark, 0xFF917D, 0xC34034) : green(dark))
+        }
+    }
+}
+
+@View IpNetwork {
+    @Context lang: fc::Language = fc::Language::zh
+    let data: fc::ip::Reading
+    let card: fc::IpLayout
+    Column(grow: 1, width: card.stacked ? .fill : .auto, height: card.stacked ? .auto : .fill) {
+        IpDetailHeading(title: fc::tr(lang, "ip.network"), glyph: fc::Glyph::server, small: card.brief || card.short_photo)
+        StatsRow(info_size: card.info_size, name: fc::tr(lang, "ip.provider"), value: data.provider)
+        StatsRow(info_size: card.info_size, name: "ASN", value: data.asn)
+        StatsRow(info_size: card.info_size, name: card.brief ? fc::tr(lang, "ip.registered") : fc::tr(lang, "ip.date"), value: data.registered)
+        StatsRow(info_size: card.info_size, name: card.brief ? fc::tr(lang, "ip.block") : fc::tr(lang, "ip.prefix"), value: data.prefix)
+        StatsRow(info_size: card.info_size, name: card.brief ? "PTR" : fc::tr(lang, "ip.reverse"), value: data.hostname)
+    }
+}
+
+@View IpRiskList {
+    @Context lang: fc::Language = fc::Language::zh
+    let data: fc::ip::Reading
+    let card: fc::IpLayout
+    let progress: Float
+    Column(width: card.risk_width, grow: card.stacked ? 1 : 0, height: card.stacked ? .auto : .fill) {
+        IpDetailHeading(title: fc::tr(lang, "ip.risks"), glyph: fc::Glyph::shield, small: card.brief || card.short_photo)
+        IpRisk(card: card, name: "VPN", hit: data.risks[0], ready: progress >= .30f)
+        IpRisk(card: card, name: fc::tr(lang, "ip.proxy"), hit: data.risks[1], ready: progress >= .50f)
+        IpRisk(card: card, name: "Tor", hit: data.risks[2], ready: progress >= .70f)
+        IpRisk(card: card, name: card.brief ? fc::tr(lang, "ip.crawler") : fc::tr(lang, "ip.bots"), hit: data.risks[3], ready: progress >= .85f)
+        IpRisk(card: card, name: card.brief ? fc::tr(lang, "ip.abuse") : fc::tr(lang, "ip.history"), hit: data.risks[4], ready: progress >= .96f)
+    }
+}
+
+@View IpDetails {
+    @Context dark: Bool = true
+    let data: fc::ip::Reading
+    let card: fc::IpLayout
+    let progress: Float
+    node {
+        layout(width: .fill, grow: 1)
+        stack(h: .stretch, v: .stretch)
+        if (card.stacked) {
+            Column(width: .fill, height: .fill, gap: 9) {
+                IpNetwork(data: data, card: card)
+                Hairline()
+                IpRiskList(data: data, card: card, progress: progress)
+            }
+        } else {
+            Row(width: .fill, height: .fill, gap: card.gutter, cross: .stretch) {
+                IpNetwork(data: data, card: card)
+                node { layout(width: 1, height: .fill) paint(color: line_color(dark)) }
+                IpRiskList(data: data, card: card, progress: progress)
+            }
+        }
+    }
+}
+
+@View IpQueryField {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    @Context motion: Bool = true
+    @Context font_scale: Float = 1
+    let value: String
+    let invalid: Bool
+    @Event edit: (String) -> Void
+    @Event submit: (String) -> Void
+    @State focused: Bool = false
+    node {
+        layout(width: 152, height: 27)
+        stack(h: .end, v: .center)
+        clip(enabled: true, radius: 7)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x111927, 0xF5F8FD)), radius: 7)
+        border(width: 1, radius: 7, color: invalid ? tone(dark, 0xFF917D, 0xC34034) :
+               focused ? blue(dark) : glass_edge(dark, daffy_background, tone(dark, 0x33425A, 0xD9E2F0)))
+        transition(enabled: motion, border_color: TweenSpec::ease_out(0.12))
+        // Keep the stock editor's hit testing, shortcuts and IME. Center its
+        // 36 DIP frame inside the shorter, independently painted header field.
+        node {
+            layout(width: .fill, height: 36)
+            transform(translate_y: -4)
+            TextField(value: value, placeholder: fc::tr(lang, "ip.search"), size: 12.5f * font_scale,
+                      clearable: true, select_on_focus: true,
+                      background_color: clear(), border_color: clear(), focus_color: clear(),
+                      text_color: ink(dark), placeholder_color: sub(dark),
+                      on_focus: { focused = true; }, on_blur: { focused = false; },
+                      on_change: { (v) => edit(v); }, on_submit: { (v) => submit(v); })
+        }
+        if (value.empty()) {
+            node {
+                layout(margin_right: 9)
+                hit_test(policy: .none)
+                Icon(glyph: fc::Glyph::search, size: 15, color: focused ? blue(dark) : sub(dark))
+            }
+        }
+        if (invalid) {
+            node {
+                popover(attach: .parent, placement: .top, kind: .display)
+                layout(pad_x: 9, pad_y: 5)
+                paint(color: tone(dark, 0x482C34, 0xFFE8E4), radius: 6)
+                Label(value: fc::tr(lang, "ip.invalid"), size: 12, color: tone(dark, 0xFFBCB2, 0xAA3028))
+            }
+        }
+    }
+}
+
+@View IpQueryAction {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    @Context font_scale: Float = 1
+    let width: Float
+    let progress: Float
+    let searching: Bool
+    let busy: Bool
+    @Event submit: () -> Void
+    let stamp: String
+    Row(height: 27, gap: 8) {
+        if (width >= (font_scale > 1 ? 458 : 422)) {
+            Label(value: busy ? fc::tr(lang, "ip.testing") : stamp.empty() ? fc::tr(lang, "ip.unchecked") : stamp, size: 12, color: sub(dark))
+        }
+        Tooltip(text: busy ? fc::tr(lang, "ip.cancel") : searching ? fc::tr(lang, "ip.search_hint") : fc::tr(lang, "ip.refresh_hint")) {
+            Action(height: 25, gap: 5, pad_x: 5, run: { submit(); }) {
+                node {
+                    layout(width: 15, height: 15)
+                    transform(rotation_deg: !searching && motion ? progress * 360.f : 0.f, pivot_x: 0.5, pivot_y: 0.5)
+                    if (busy && motion) { BusyIndicator(size: 15, color: blue(dark)) }
+                    else { Icon(glyph: busy ? fc::Glyph::close : searching ? fc::Glyph::search : fc::Glyph::reload, size: 15, color: blue(dark)) }
+                }
+                if (width >= (font_scale > 1 ? 378 : 359)) {
+                    Label(value: busy ? fc::tr(lang, "settings.cancel") : searching ? fc::tr(lang, "ip.query") : width >= (font_scale > 1 ? 488 : 452) ? fc::tr(lang, "ip.retest") : fc::tr(lang, "ip.refresh"),
+                          color: blue(dark), size: 13)
+                }
+            }
+        }
+    }
+}
+
+@View IpHeader {
+    @Event saved_policy: (fc::ip::DnsPolicy) -> Void
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let ip: fc::IpSession
+    let invalid: Bool
+    let width: Float
+    let expanded: Bool
+    let progress: Float
+    @Event edit: (String) -> Void
+    @Event submit: (String) -> Void
+    @Event toggle: () -> Void
+    @State sources: Bool = false
+    Row(width: .fill, height: 27, gap: width < 365 ? 4 : 8) {
+        if (width < 320) {
+            Label(value: fc::tr(lang, "ip.title"), size: 14.5, weight: 600)
+        } else {
+            SectionTitle(title: fc::tr(lang, "ip.title"), glyph: fc::Glyph::globe)
+        }
+        Tooltip(text: fc::tr(lang, "ip.sources")) {
+            Action(width: 22, height: 25, run: { sources = true; }) {
+                Icon(glyph: fc::Glyph::gear, size: 15, color: sub(dark))
+            }
+        }
+        if (sources) { IpSources(saved_policy: { (p) => saved_policy(p); }, retired: { sources = false; }) }
+        IpQueryField(value: ip.query, invalid: invalid, edit: { (v) => edit(v); }, submit: { (v) => submit(v); })
+        Spacer()
+        IpQueryAction(width: width - (expanded ? 101 : width >= 346 ? 28 : 0), progress: progress,
+                      busy: ip.busy(), stamp: ip.checked_at() ? fc::ip_update_time(lang, ip.checked_at()) : "",
+                      searching: !ip.query.empty(), submit: { submit(ip.query); })
+        if (expanded) {
+            Action(width: 72, height: 27, gap: 4, normal: tone(dark, 0x263F64, 0xE9F1FF), run: { toggle(); }) {
+                node {
+                    layout(width: 15, height: 15)
+                    transform(rotation_deg: 180, pivot_x: .5, pivot_y: .5)
+                    Icon(glyph: fc::Glyph::right, size: 15, color: blue(dark))
+                }
+                Label(value: fc::tr(lang, "ip.back"), size: 13, weight: 500, color: blue(dark))
+            }
+        } else if (width >= 346) {
+            Tooltip(text: fc::tr(lang, "ip.expand")) {
+                Action(width: 24, height: 25, run: { toggle(); }) {
+                    Icon(glyph: fc::Glyph::maximize, size: 15, color: blue(dark))
+                }
+            }
+        }
+    }
+}
+
+@View IpBanner {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context motion: Bool = true
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    let data: fc::ip::Reading
+    let scene: Int
+    let sampled: Bool
+    let note: String
+    let width: Float
+    let card: fc::IpLayout
+    let progress: Float
+    let expanded: Bool
+    let moving: Bool
+    @State utc: std::time_t = std::time(nullptr)
+    @State dial: Float = 0
+    node {
+        layout(width: .fill, height: card.photo,
+               on_resize: { (w,h) => dial = fc::IpLayout::dial_size(w, h); })
+        stack(h: .stretch, v: .stretch)
+        clip(enabled: true, radius: 10)
+        paint(color: glass_fill(dark, daffy_background, fc::rgb(0x192A4B)), radius: 10)
+        transition(enabled: motion && moving, height: card_curve(expanded))
+        timer(restart: utc, delay_ms: (60 - utc % 60) * 1000, on_timeout: { utc = std::time(nullptr); })
+        if (!daffy_background) {
+            DestinationArt(target: data.ready() ? fc::ip_landscape(data.iso, data.city, utc) : fc::destination_key(scene, utc), tall: card.photo)
+            node {
+                layout(width: .fill, height: .fill, margin_right: width < 420 || data.address.size() > 13 ? 0 : width * .2f)
+                image(source: fc::compact_scene_shade(), fit: .fill)
+            }
+        }
+        Row(width: .fill, height: .fill, pad_x: card.inset, gap: 5) {
+            if (data.ready()) {
+                IpIdentity(data: data, code: data.iso, card: card, note: note)
+                IpScore(data: data, size: moving && motion && dial > 0 ? dial : card.dial, progress: progress)
+            } else {
+                Column(grow: 1, main: .center, cross: .start, gap: 7) {
+                    Label(value: fc::tr(lang, sampled ? "ip.no_echo" : "ip.no_result"), weight: 600, size: 18,
+                          color: daffy_background ? ink(dark) : fc::rgb(0xFFFFFF))
+                    if (sampled) {
+                        Label(value: !note.empty() ? note : fc::tr(lang, "ip.other_checks"), size: 13,
+                              color: daffy_background ? sub(dark) : fc::rgb(0xD7E9FF))
+                    } else if (scene >= 0) {
+                        Label(value: fc::tr(lang, "ip.once"), size: 13, color: daffy_background ? sub(dark) : fc::rgb(0xD7E9FF))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View IpReport {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let data: fc::ip::Reading
+    let card: fc::IpLayout
+    let progress: Float
+    let width: Float
+    let protection: fc::GuardStatus
+    let lookup: Bool
+    let retrying: Bool
+    @Event retry: () -> Void
+    @Event clear_query: () -> Void
+    Column(width: .fill, height: .fill, gap: tight(window) ? 9 : 15) {
+        if (lookup) {
+            Row(width: .fill, height: 33, gap: 7) {
+                Icon(glyph: fc::Glyph::search, size: 16, color: blue(dark))
+                Label(value: fc::tr(lang, "ip.lookup_title"), size: 13, color: sub(dark))
+                Spacer()
+                Action(height: 30, pad_x: 9, normal: tone(dark, 0x263F64, 0xE9F1FF), run: { clear_query(); }) {
+                    Label(value: fc::tr(lang, "ip.return"), size: 13, color: blue(dark), weight: 500)
+                }
+            }
+            IpDetails(data: data, card: card, progress: progress)
+        } else {
+            IpChecks(data: data, progress: progress, protection: protection, retrying: retrying, retry: { retry(); },
+                     sizes: fc::IpReportLayout(width, card.details_height, font_scale))
+        }
+    }
+}
+
+@View IpBody {
+    @Event saved_policy: (fc::ip::DnsPolicy) -> Void
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let ip: fc::IpSession
+    let home: fc::Home
+    let progress: Float
+    let protection: fc::GuardStatus
+    let sizes: fc::TrafficMetrics
+    let card: fc::IpLayout
+    let width: Float
+    let expanded: Bool
+    let moving: Bool
+    @Event retry: () -> Void
+    @Event edit: (String) -> Void
+    @Event submit: (String) -> Void
+    @Event toggle: () -> Void
+    let invalid: Bool
+    @State header_width: Float = 0
+    // Only reveal the wider set of controls once the animated card has room.
+    node {
+        layout(width: .fill, height: 27, on_resize: { (w,h) => header_width = w; })
+        stack(h: .stretch, v: .center)
+        IpHeader(ip: ip, saved_policy: { (p) => saved_policy(p); }, invalid: invalid, width: moving && motion && expanded ? header_width : width,
+                 expanded: expanded && (!moving || !motion || header_width >= 530), progress: progress,
+                 edit: { (v) => edit(v); }, submit: { (v) => submit(v); }, toggle: { toggle(); })
+    }
+    Spacer(height: card.header - 27)
+    IpBanner(data: ip.reading().localized(lang), card: card, width: width, progress: progress, expanded: expanded, moving: moving,
+             sampled: ip.checked_at() != 0, scene: home.yaml_target.empty() ? home.selected : -1,
+             note: ip.lookup ? fc::tr(lang, "ip.manual") : !ip.can_check() ? fc::tr(lang, "ip.previous") :
+                   ip.stale(home) ? fc::tr(lang, "ip.stale") : "")
+    Spacer(height: card.details_gap)
+    IpLayers(ip: ip, can_check: ip.can_check(), retry: { retry(); }, progress: progress, protection: protection, sizes: sizes, card: card,
+             expanded: expanded, moving: moving, edit: { (v) => edit(v); }, submit: { (v) => submit(v); })
+}
+
+@View IpLayers {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let ip: fc::IpSession
+    let can_check: Bool
+    let progress: Float
+    let protection: fc::GuardStatus
+    let sizes: fc::TrafficMetrics
+    let card: fc::IpLayout
+    let expanded: Bool
+    let moving: Bool
+    @Event retry: () -> Void
+    @Event edit: (String) -> Void
+    @Event submit: (String) -> Void
+    node {
+        layout(width: .fill, height: card.details_height)
+        stack(h: .start, v: .stretch)
+        clip(enabled: true)
+        if (!ip.checked_at()) {
+            Column(width: .fill, height: .fill, cross: .center, main: .center, gap: 10) {
+                Label(value: fc::tr(lang, ip.busy() ? "ip.testing" : can_check ? "ip.try" : "ip.no_route"), size: 13, color: sub(dark))
+                if (ip.busy()) {
+                    if (motion) { BusyIndicator(size: 22, color: blue(dark)) }
+                } else if (can_check) {
+                    Action(height: 32, pad_x: 13, normal: tone(dark, 0x263F64, 0xE9F1FF), run: { submit(""); }) {
+                        Icon(glyph: fc::Glyph::reload, size: 15, color: blue(dark))
+                        Label(value: fc::tr(lang, "ip.test"), size: 13, color: blue(dark))
+                    }
+                }
+            }
+        } else {
+            node {
+                layout(width: sizes.ip_width, height: fc::IpLayout(sizes.ip_width, sizes.below, tight(window)).details_height)
+                linear(axis: .vertical, cross: .stretch)
+                input(enabled: !expanded)
+                hit_test(policy: expanded ? .none : .passthrough)
+                layer(opacity: expanded ? 0.f : 1.f)
+                transition(enabled: motion, opacity: expanded ? TweenSpec::linear(.09) : TweenSpec::ease_out(.15, .045))
+                IpDetails(data: ip.reading().localized(lang), card: fc::IpLayout(sizes.ip_width, sizes.below, tight(window)), progress: progress)
+            }
+            node {
+                layout(width: sizes.board_width() - 2 * sizes.pad,
+                       height: fc::IpLayout(sizes.board_width() - 2 * sizes.pad, sizes.board_height(), tight(window), true).details_height)
+                stack(h: .stretch, v: .stretch)
+                input(enabled: expanded)
+                hit_test(policy: expanded ? .passthrough : .none)
+                layer(opacity: expanded ? 1.f : 0.f)
+                transform(translate_y: expanded ? 0.f : 10.f)
+                transition(enabled: motion, opacity: expanded ? TweenSpec::ease_out(.18, .085) : TweenSpec::linear(.09),
+                           translate_y: card_curve(expanded))
+                if (expanded || moving) {
+                    IpReport(data: ip.reading().localized(lang), progress: progress, protection: protection, lookup: ip.lookup.has_value(), retrying: ip.retrying(), retry: { retry(); },
+                             width: sizes.board_width() - 2 * sizes.pad,
+                             card: fc::IpLayout(sizes.board_width() - 2 * sizes.pad, sizes.board_height(), tight(window), true),
+                             clear_query: { edit(""); })
+                }
+            }
+        }
+    }
+}
+
+@View ExitCard {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    @Context motion: Bool = true
+    let ip: fc::IpSession
+    let home: fc::Home
+    let progress: Float
+    let protection: fc::GuardStatus
+    let sizes: fc::TrafficMetrics
+    let expanded: Bool
+    let moving: Bool
+    @Event change: (fc::IpSession) -> Void
+    @Event toggle: () -> Void
+    @State over: Bool = false
+    @State ring: Bool = false
+    @State invalid: Bool = false
+    node {
+        layout(width: expanded ? sizes.board_width() : sizes.ip_width + 2 * sizes.pad,
+               height: expanded ? sizes.board_height() : sizes.below)
+        stack(h: .stretch, v: .stretch)
+        transition(enabled: motion && moving, width: card_curve(expanded), height: card_curve(expanded))
+        hover_within(on_change: { (inside) => over = inside; })
+        cursor(style: expanded ? .arrow : .hand)
+        focus(enabled: !expanded, on_state: { (f, visible) => ring = f && visible; })
+        input(on_click: { if (!expanded) toggle(); })
+        hit_test(policy: .opaque)
+        timer(enabled: invalid, delay_ms: 2200, on_timeout: { invalid = false; })
+        node {
+            layout(width: .fill, height: .fill, pad_x: sizes.pad, pad_y: tight(window) ? 11 : 15)
+            linear(axis: .vertical, cross: .stretch)
+            transform(scale_x: motion && over && !expanded && !moving ? 1.018f : 1.f,
+                      scale_y: motion && over && !expanded && !moving ? 1.018f : 1.f, pivot_x: .5, pivot_y: .5)
+            paint(color: page_panel_bg(dark, daffy_background), radius: expanded ? 17 : 13)
+            border(color: ring && !expanded ? blue(dark) : over && !expanded && !moving ?
+                          tone(dark, 0x426393, 0xBED3F4) : page_panel_edge(dark, daffy_background),
+                   radius: expanded ? 17 : 13, width: 1)
+            shadow(color: expanded ? fc::rgb(0x071939, dark ? .24f : .06f) :
+                          over && !moving ? fc::rgb(0x071939, dark ? .40f : .13f) : clear(),
+                   radius: expanded ? 17 : 13, blur: 14, offset_y: 5)
+            clip(enabled: true, radius: expanded ? 17 : 13)
+            transition(enabled: motion, scale_x: hover_curve(over, moving), scale_y: hover_curve(over, moving),
+                       shadow_color: hover_curve(over, moving), border_color: hover_curve(over, moving),
+                       corner_radius: card_curve(expanded))
+            IpBody(ip: ip, home: home, progress: progress, protection: protection, sizes: sizes,
+                   expanded: expanded, moving: moving, invalid: invalid,
+                   width: expanded ? sizes.board_width() - 2 * sizes.pad : sizes.ip_width,
+                   card: fc::IpLayout(expanded ? sizes.board_width() - 2 * sizes.pad : sizes.ip_width,
+                                      expanded ? sizes.board_height() : sizes.below, tight(window), expanded),
+                   toggle: { toggle(); },
+                   saved_policy: { (p) =>
+                       auto next = ip;
+                       next.set_dns_policy(p);
+                       if (next.outlet && !next.stale(home) && next.outlet->dns_hits()) feedback.error("ip.dns_alert");
+                       change(next);
+                   },
+                   edit: { (v) => auto next = ip; next.edit(v); invalid = false; change(next); },
+                   retry: {
+                       if (!ip.can_check()) { feedback.warning("ip.no_route"); return; }
+                       if (ip.stale(home)) { feedback.warning("ip.route_changed"); return; }
+                       if (ip.busy()) return;
+                       auto next = ip;
+                       next.submit("", home, true);
+                       change(next);
+                   },
+                   submit: { (v) =>
+                       auto next = ip;
+                       if (ip.busy()) { next.cancel(); change(next); return; }
+                       if (!ip.can_check()) { feedback.warning("ip.no_route"); return; }
+                       invalid = !next.submit(v, home);
+                       if (invalid) feedback.warning("notice.invalid_ip");
+                       else change(next);
+                   })
+        }
+    }
+}

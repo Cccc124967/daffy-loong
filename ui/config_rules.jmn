@@ -1,0 +1,176 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "filter_search.jmn"
+import "chain.jmn"
+import "config_rule_edit.jmn"
+import cpp "config_demo.h"
+
+func rule_type_width(wide: Float) -> Float { return std::clamp(wide * .285f, 131.f, 210.f); }
+func rule_policy_width(wide: Float) -> Float { return std::clamp(wide * .21f, 118.f, 164.f); }
+
+@View RuleTarget {
+    @Context dark: Bool = true
+    let item: fc::RuleLine
+    let small: Bool
+    node {
+        layout(height: 24, pad_x: small ? 7 : 10)
+        linear(axis: .horizontal, cross: .center, gap: 6)
+        paint(radius: 6, color: item.target == "@direct" ? tone(dark, 0x163932, 0xE1F7F1) :
+                               item.target == "@reject" ? tone(dark, 0x432830, 0xFFEEEB) :
+                               tone(dark, 0x233B5F, 0xE9F1FF))
+        Label(value: item.name, size: small ? 11.5 : 12.5, weight: 500,
+              color: item.target == "@direct" ? green(dark) : item.target == "@reject" ?
+                     tone(dark, 0xFF9580, 0xB83D37) : blue(dark))
+    }
+}
+
+@View RuleTableHead {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let wide: Float
+    node {
+        layout(width: .fill, height: 34)
+        linear(axis: .horizontal, cross: .center)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x202B3E, 0xF0F4FA)), radius: 7)
+        Spacer(width: 28)
+        if (wide >= 490) {
+            Row(width: 38) { Label(value: "#", size: 12.5, color: sub(dark)) }
+        }
+        Row(width: rule_type_width(wide)) { Label(value: fc::tr(lang, "config.rule.type"), size: 12.5, color: sub(dark)) }
+        Row(grow: 1) { Label(value: fc::tr(lang, "config.rule.match"), size: 12.5, color: sub(dark)) }
+        Row(width: rule_policy_width(wide)) { Label(value: fc::tr(lang, "config.rule.policy"), size: 12.5, color: sub(dark)) }
+        Spacer(width: 36)
+    }
+}
+
+@View RuleCells {
+    @Context dark: Bool = true
+    let item: fc::RuleLine
+    let wide: Float
+    let tall: Float
+    let held: Bool
+    @Event edit: () -> Void
+    Action(grow: 1, height: tall - 2, gap: 0, start: true,
+           normal: held ? tone(dark, 0x22385B, 0xDEEAFF) : clear(),
+           hover: tone(dark, 0x202D44, 0xF1F6FE), run: { edit(); }) {
+        if (wide >= 490) {
+            Row(width: 38) { Label(value: item.number(), family: "Segoe UI", size: 12, color: sub(dark)) }
+        }
+        Row(width: rule_type_width(wide)) {
+            Label(value: item.type, family: "Segoe UI", color: sub(dark), weight: 500, size: wide < 500 ? 11.5 : 12.5)
+        }
+        Column(grow: 1, cross: .start) {
+            Tooltip(text: item.value) { Label(value: item.value, size: wide < 500 ? 12.5 : 14, weight: 500) }
+        }
+        Spacer(width: 6)
+        Row(width: rule_policy_width(wide)) {
+            RuleTarget(item: item, small: wide < 620)
+        }
+        Icon(glyph: fc::Glyph::right, size: 15)
+        Spacer(width: 10)
+    }
+}
+
+@View RuleRows {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let rows: List<fc::RuleLine>
+    let sizes: fc::ConfigLayout
+    let filtered: Bool
+    @Event edit: (Int) -> Void
+    @Event move: (Int, Int) -> Void
+    @State dragging: Int = -1
+    @State target: Int = -1
+    @State bar: ScrollMetrics
+    ScrollView(height: 0, grow: 1, chain: false, elastic: motion, offset_y: bar.y, on_metrics: { (m) => bar = m; }) {
+        bars {
+            ScrollBar(metrics: bar, thickness: 5, track_color: clear(), thumb_color: tone(dark, 0x465671, 0xC1D0E7),
+                      on_seek: { (y) => bar.y = y; })
+        }
+        Column(width: .fill) {
+            for (item in rows) key(item.index) {
+                node {
+                    layout(width: .fill, height: sizes.row)
+                    linear(axis: .vertical, cross: .stretch)
+                    transform(translate_y: order_shift(item.index, dragging, target, sizes.row))
+                    transition(enabled: motion && dragging >= 0, translate_y: TweenSpec::ease_out(.12))
+                    Row(width: .fill, grow: 1) {
+                        if (filtered || item.fixed()) {
+                            Spacer(width: 28)
+                        } else {
+                            ChainGrip(pos: item.index, count: int(rows.size()) - 1, step: sizes.row,
+                                      preview: { (to) => dragging = to < 0 ? -1 : item.index; target = to; },
+                                      drop: { (to) => dragging = -1; target = -1; move(item.index, to); })
+                        }
+                        RuleCells(item: item, wide: sizes.content, tall: sizes.row, held: dragging == item.index,
+                                  edit: { edit(item.index); })
+                        Spacer(width: 11)
+                    }
+                    Hairline()
+                }
+            }
+        }
+    }
+}
+
+@View RuleTable {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let sizes: fc::ConfigLayout
+    let rows: List<fc::RuleLine>
+    let filtered: Bool
+    @Event edit: (Int) -> Void
+    @Event move: (Int, Int) -> Void
+    Column(width: .fill, grow: 1) {
+        RuleTableHead(wide: sizes.content)
+        if (rows.empty()) {
+            Column(width: .fill, grow: 1, cross: .center, main: .center, gap: 11) {
+                Icon(glyph: fc::Glyph::search, size: 26)
+                Label(value: fc::tr(lang, "config.rule.none"), color: sub(dark), size: 13)
+            }
+        } else {
+            RuleRows(rows: rows, sizes: sizes, filtered: filtered, edit: { (i) => edit(i); }, move: { (i,j) => move(i,j); })
+        }
+        Row(width: .fill, height: 30, gap: 6) {
+            Icon(glyph: fc::Glyph::info, size: 14)
+            Label(value: filtered ? fc::tr(lang, "config.rule.reset_search") : fc::tr(lang, "config.rule.order"), size: 12, color: sub(dark))
+            Spacer()
+            Label(value: fc::tf(lang, "config.rule.count", rows.size()), size: 12, color: sub(dark))
+        }
+    }
+}
+
+@View ConfigRules {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::mihomo::Profile
+    let sizes: fc::ConfigLayout
+    @Event change: (fc::mihomo::Profile) -> Void
+    @State query: String = ""
+    @State form_id: Int = 0
+    @State editing: Int = -2
+    Column(width: .fill, height: .fill, gap: tight(window) ? 9 : 12) {
+        Row(width: .fill, height: 36, gap: 10) {
+            SectionTitle(title: fc::tr(lang, "config.nav.rules"), glyph: fc::Glyph::swap)
+            Spacer()
+            FilterSearch(placeholder: fc::tr(lang, "config.rule.search"), value: query, wide: std::clamp(sizes.content * .33f, 130.f, 238.f), edit: { (v) => query = v; })
+            Action(height: 32, gap: 4, pad_x: 11, normal: tone(dark, 0x233D62, 0xE3EFFF),
+                   hover: tone(dark, 0x2D4A76, 0xD6E7FF), run: { editing = -1; }) {
+                Label(value: "＋", size: 16, weight: 600, color: blue(dark))
+                Label(value: fc::tr(lang, "config.rule.add"), size: 13, weight: 600, color: blue(dark))
+            }
+        }
+        RuleTable(sizes: sizes, rows: fc::filter_rules(profile, query, lang), filtered: !query.empty(),
+                  edit: { (i) => editing = i; },
+                  move: { (i,j) => if (i != j) change(fc::move_rule(profile, i, j)); })
+        if (editing >= -1) {
+            for (ticket in std::array{form_id}) key(ticket) {
+                ConfigRuleEdit(profile: profile, index: editing,
+                               change: { (next) => if (editing == -1) query = ""; change(next); },
+                               close: { form_id = form_id + 1; editing = -2; })
+            }
+        }
+    }
+}

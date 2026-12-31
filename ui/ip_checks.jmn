@@ -1,0 +1,148 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "stats_info.jmn"
+import "ip_tiles.jmn"
+import "ip_dns.jmn"
+import "ip_protection.jmn"
+import cpp "ip_report.h"
+import cpp "ip_card.h"
+
+@View IpChatRow {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let host: String
+    let service: fc::ip::Service
+    let checking: Bool
+    let compact: Bool
+    Column(width: .fill, grow: 1, gap: 2, main: .center, cross: .stretch) {
+        Row(width: .fill, height: 21, gap: 4) {
+            Label(value: host, size: compact ? 12 : 13, weight: 500)
+            Spacer()
+            if (checking) {
+                if (motion) { BusyIndicator(size: 14, color: blue(dark)) }
+                else { Label(value: fc::tr(lang, "ip.checking"), size: 12, color: blue(dark)) }
+            } else {
+                IpTag(title: fc::tr(lang, service.outcome_key()),
+                      state: service.success() ? .good : service.reached() ? .warning : .risk)
+            }
+        }
+        Row(width: .fill, gap: compact ? 6 : 10) {
+            Label(value: checking ? "—" : service.label(), size: 12, color: sub(dark))
+            node {
+                layout(width: 0, grow: 1, height: 5)
+                stack(h: .stretch, v: .stretch)
+                paint(color: tone(dark, 0x303E56, 0xDFE7F4), radius: 3)
+                node {
+                    layout(width: .fill, height: .fill)
+                    paint(color: service.ms >= 1000 ? tone(dark, 0xF7B962, 0xE89E38) : blue(dark), radius: 3)
+                    transform(scale_x: checking ? 0.f : std::min(service.ms / 2500.f, 1.f), pivot_x: 0, pivot_y: .5)
+                    transition(enabled: motion, scale_x: TweenSpec::ease_out(checking ? .13 : .36))
+                }
+            }
+            Label(value: checking || !service.ms ? "—" : std::to_string(service.ms) + " ms", size: 12,
+                  family: "Segoe UI", weight: 600, color: sub(dark))
+        }
+    }
+}
+
+// A service-only retry never submits a new IP reading or resets its timestamp.
+@View IpChatChecks {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let data: fc::ip::Reading
+    let progress: Float
+    let compact: Bool
+    let retrying: Bool
+    @Event retry: () -> Void
+    Column(width: .fill, height: .fill, cross: .stretch) {
+        Row(width: .fill, height: 26, gap: 6) {
+            IpTileHeading(title: compact ? "AI" : fc::tr(lang, "ip.gpt"), glyph: fc::Glyph::pulse)
+            Tooltip(text: fc::tr(lang, "ip.ai_network_hint")) {
+                IpTag(title: retrying || progress < .86f ? fc::tr(lang, "ip.checking") : fc::tf(lang, "ip.ai_count", data.reached_count()),
+                      state: !data.expected_responses() || retrying || progress < .86f ? .warning : .good)
+            }
+            Spacer()
+            Tooltip(text: fc::tr(lang, "ip.retry_tip")) {
+                Action(height: 25, gap: 4, pad_x: 7, normal: tone(dark, 0x293F64, 0xDFEBFF), run: {
+                    if (!retrying) retry();
+                }) {
+                    node {
+                        layout(width: 13, height: 13)
+                        if (retrying && motion) { BusyIndicator(size: 13, color: blue(dark)) }
+                        else { Icon(glyph: fc::Glyph::reload, size: 13, color: blue(dark)) }
+                    }
+                    Label(value: fc::tr(lang, "ip.refresh"), size: 12, weight: 500, color: blue(dark))
+                }
+            }
+        }
+        Spacer(height: 4)
+        IpChatRow(host: "chatgpt.com", service: data.services[0], checking: retrying || progress < .45f, compact: compact)
+        Hairline()
+        IpChatRow(host: "api.openai.com", service: data.services[1], checking: retrying || progress < .76f, compact: compact)
+        Hairline()
+        Row(width: .fill, height: 21, gap: 5) {
+            Icon(glyph: fc::Glyph::info, size: 13, color: sub(dark))
+            Tooltip(text: fc::tr(lang, "ip.ai_account_hint")) {
+                Label(value: fc::tr(lang, "ip.ai_account"), size: 11.5, color: sub(dark))
+            }
+        }
+    }
+}
+
+@View IpServiceChecks {
+    let data: fc::ip::Reading
+    let progress: Float
+    let sizes: fc::IpReportLayout
+    let retrying: Bool
+    @Event retry: () -> Void
+    Column(width: 0, grow: sizes.compact ? 1 : 1.2f, height: .fill, gap: 11) {
+        IpTile(height: sizes.chat, compact: sizes.compact) {
+            IpChatChecks(data: data, progress: progress, compact: sizes.compact, retrying: retrying, retry: { retry(); })
+        }
+        IpTile(height: sizes.dns, compact: sizes.compact) {
+            IpDnsChecks(data: data, progress: progress)
+        }
+    }
+}
+
+@View IpChecks {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let data: fc::ip::Reading
+    let progress: Float
+    let sizes: fc::IpReportLayout
+    let protection: fc::GuardStatus
+    let retrying: Bool
+    @Event retry: () -> Void
+    @State bar: ScrollMetrics
+    ScrollView(height: 0, grow: 1, chain: false, elastic: motion && bar.max_y > 0,
+               offset_y: bar.y, on_metrics: { (m) => bar = m; }) {
+        bars {
+            if (bar.max_y > 0) {
+                ScrollBar(metrics: bar, thickness: 4, track_color: clear(), thumb_color: tone(dark, 0x465671, 0xC1D0E7),
+                          on_seek: { (y) => bar.y = y; })
+            }
+        }
+        node {
+            layout(width: .fill, pad_right: bar.max_y > 0 ? 10 : 0)
+            linear(axis: .vertical, cross: .stretch, gap: 11)
+            IpTile(height: sizes.exits, compact: sizes.compact) {
+                IpCompare(data: data, progress: progress, compact: sizes.compact)
+            }
+            Row(width: .fill, height: sizes.report(), gap: 11, cross: .stretch) {
+                IpServiceChecks(data: data, progress: progress, sizes: sizes, retrying: retrying, retry: { retry(); })
+                Column(width: 0, grow: 1, height: .fill) {
+                    IpTile(height: sizes.report(), compact: sizes.compact) {
+                        IpProfile(data: data, progress: progress, compact: sizes.compact)
+                    }
+                }
+            }
+            IpTile(height: sizes.guard_height, compact: sizes.compact) {
+                IpProtection(protection: protection, compact: sizes.compact)
+            }
+        }
+    }
+}

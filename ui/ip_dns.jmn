@@ -1,0 +1,134 @@
+import "std"
+import "base.jmn"
+import "config_dialog.jmn"
+import "ip_tiles.jmn"
+import cpp "ip_report.h"
+
+@View IpResolverRow {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let item: fc::ip::Resolver
+    let origin: fc::ip::Resolver
+    let listed: Bool
+    Column(width: .fill, gap: 6, cross: .stretch) {
+        Hairline()
+        Row(width: .fill, gap: 6) {
+            node {
+                layout(width: 0, grow: 1)
+                text(content: item.ip, wrap: .word, size: 13.5, weight: 600,
+                     color: listed ? result_ink(dark, IpTone::risk) : ink(dark))
+            }
+            if (listed) { IpTag(title: fc::tr(lang, "ip.dns_mark"), state: .risk) }
+        }
+        Row(width: .fill, gap: 8) {
+            node {
+                layout(width: 0, grow: 1)
+                text(content: (item.region().empty() ? fc::tr(lang, "ip.dns_no_region") : item.region()) +
+                              (item.network.empty() ? "" : "  ·  " + item.network),
+                     wrap: .word, size: 12.5, color: sub(dark))
+            }
+            IpTag(title: fc::tr(lang, !origin.same_region(item).has_value() ? "ip.dns_unknown" :
+                                origin.same_region(item).value_or(false) ? "ip.aligned" : "ip.mismatch"),
+                  state: origin.same_region(item).value_or(false) ? .good : .warning)
+        }
+    }
+}
+
+@View IpDnsEvidence {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let data: fc::ip::Reading
+    @Event retired: () -> Void
+    @State closing: Bool = false
+    ConfigDialog(max_width: 604, gap: 13, closing: closing, retired: { retired(); }) {
+        header {
+            Row(width: .fill, gap: 8) {
+                SectionTitle(title: fc::tr(lang, "ip.dns_title"), glyph: fc::Glyph::server)
+                Spacer()
+                IpTag(title: fc::tr(lang, data.dns_status()),
+                      state: data.dns_hits() ? .risk : data.dns_checked() ? .good : .warning)
+            }
+        }
+        node {
+            layout(width: .fill)
+            text(content: fc::tr(lang, data.dns_explanation()), wrap: .word, size: 13.5, color: ink(dark))
+        }
+        Column(width: .fill, gap: 7, cross: .stretch) {
+            Row(width: .fill, gap: 8) {
+                Label(value: fc::tr(lang, "ip.dns_exit"), color: sub(dark), size: 13)
+                Spacer()
+                IpTag(title: fc::tr(lang, data.region_status()),
+                      state: data.dns.comparable() && !data.dns.divergent() ? .good : .warning)
+            }
+            node {
+                layout(width: .fill)
+                text(content: (data.dns.origin.ip.empty() ? "—" : data.dns.origin.ip) + "  ·  " +
+                              (data.dns.origin.region().empty() ? fc::tr(lang, "ip.dns_no_region") : data.dns.origin.region()),
+                     wrap: .word, size: 13.5, weight: 600, color: ink(dark))
+            }
+            node {
+                layout(width: .fill)
+                text(content: fc::tr(lang, "ip.dns_hint"), wrap: .word, size: 12.5, color: sub(dark))
+            }
+        }
+        Row(width: .fill, gap: 7) {
+            Label(value: data.dns_checked() || data.dns_hits() ?
+                         fc::tf(lang, "ip.dns_counts", data.dns.resolvers.size(), data.dns_hits()) :
+                         fc::tf(lang, "ip.dns_observed", data.dns.resolvers.size()), size: 13, weight: 600)
+            Spacer()
+            if (!data.policy.unreadable) {
+                Label(value: fc::tf(lang, "ip.dns_total", data.policy.addresses.size()), size: 12.5, color: sub(dark))
+            }
+        }
+        for (resolver in data.dns.resolvers) key(resolver.ip) {
+            IpResolverRow(item: resolver, origin: data.dns.origin, listed: data.policy.contains(resolver.ip))
+        }
+        footer {
+            Row(width: .fill, height: 34) {
+                Spacer()
+                Action(width: 84, height: 34, normal: fc::rgb(0x3578EF), hover: fc::rgb(0x478AFF), run: { closing = true; }) {
+                    Label(value: fc::tr(lang, "ip.dns_close"), size: 13, weight: 600, color: fc::rgb(0xFFFFFF))
+                }
+            }
+        }
+    }
+}
+
+@View IpDnsChecks {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let data: fc::ip::Reading
+    let progress: Float
+    @State details: Bool = false
+    Column(width: .fill, height: .fill, cross: .stretch) {
+        Row(width: .fill, height: 26) {
+            IpTileHeading(title: fc::tr(lang, "ip.dns"), glyph: fc::Glyph::server)
+            Spacer()
+            Action(height: 25, pad_x: 7, normal: tone(dark, 0x293F64, 0xDFEBFF), run: { details = true; }) {
+                Label(value: fc::tr(lang, "ip.details"), size: 12, weight: 500, color: blue(dark))
+            }
+        }
+        Spacer(height: 4)
+        IpLine(name: fc::tr(lang, "ip.status")) {
+            Tooltip(text: fc::tr(lang, data.dns_explanation())) {
+                IpTag(title: fc::tr(lang, data.dns_status()), ready: progress >= .55f,
+                      state: data.dns_hits() ? .risk : data.dns_checked() ? .good : .warning)
+            }
+        }
+        Hairline()
+        IpLine(name: fc::tr(lang, "ip.resolve")) {
+            Tooltip(text: fc::tr(lang, "ip.dns_hint")) {
+                IpTag(title: fc::tr(lang, data.region_status()), ready: progress >= .68f,
+                      state: data.dns.comparable() && !data.dns.divergent() ? .good : .warning)
+            }
+        }
+        Hairline()
+        IpLine(name: fc::tr(lang, "ip.resolvers")) {
+            Label(value: data.dns_checked() || data.dns_hits() ?
+                         fc::tf(lang, "ip.dns_counts", data.dns.resolvers.size(), data.dns_hits()) :
+                         fc::tf(lang, "ip.dns_observed", data.dns.resolvers.size()),
+                  color: data.dns_hits() ? result_ink(dark, IpTone::risk) : sub(dark), size: 12.5, weight: 500)
+        }
+        if (details) { IpDnsEvidence(data: data, retired: { details = false; }) }
+    }
+}

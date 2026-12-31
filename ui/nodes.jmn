@@ -1,0 +1,299 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import "overview.jmn"
+import "node_list.jmn"
+import "node_tabs.jmn"
+import "node_tools.jmn"
+import "node_forms.jmn"
+import cpp "node_view.h"
+import cpp "node_draft.h"
+import cpp "feeds.h"
+import cpp "title_feedback.h"
+
+@View SortPicker {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let sorted: Bool
+    let method: Bool = false
+    @Event pick: (Bool) -> Void
+    node {
+        layout(pad: 3)
+        stack(h: .start, v: .start)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x111725, 0xE9F0F9)), radius: 8)
+        node {
+            layout(width: method ? 56 : 82, height: 26)
+            paint(color: tone(dark, 0x283F67, 0xFFFFFF), radius: 7)
+            transform(translate_x: sorted ? (method ? 58 : 84) : 0)
+            transition(enabled: motion, translate_x: SpringSpec::smooth())
+        }
+        Row(gap: 2) {
+            for (by_delay in std::array{0,1}) key(by_delay) {
+                Action(width: method ? 56 : 82, height: 26, hover: clear(), run: { pick(by_delay != 0); }) {
+                    Label(value: method ? std::string(by_delay ? "HTTPS" : "TCP") :
+                          by_delay ? fc::tr(lang, "home.node.byLatency") : fc::tr(lang, "home.node.byDefault"), size: 13,
+                          weight: sorted == bool(by_delay) ? 600 : 400,
+                          color: sorted == bool(by_delay) ? blue(dark) : sub(dark))
+                }
+            }
+        }
+    }
+}
+
+@View NodeResults {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let directory: fc::NodeDirectory
+    let source: Int
+    let selection: String
+    let metrics: fc::NodeMetrics
+    let sweep: fc::NodeSweep
+    let empty_flying: Bool
+    @Event choose: (String) -> Void
+    @Event method: (Bool) -> Void
+    @Event manage: (fc::NodeDraft) -> Void
+    @Event add: () -> Void
+    @State sorted: Bool = false
+    Pane(width: .fill, grow: 0, inner: metrics.inner, height: metrics.pane) {
+        Row(width: .fill, height: 34, gap: 9) {
+            SectionTitle(title: fc::tr(lang, "home.node.list"), glyph: fc::Glyph::plane)
+            Label(value: std::to_string(directory.count(source)), color: sub(dark), size: 14)
+            if (metrics.info > 430 && sweep.source == source && !sweep.stale(directory.revision) && sweep.show_status()) {
+                Label(value: sweep.status(lang), size: 12, color: sweep.running() ? blue(dark) : sweep.success() ? green(dark) : tone(dark, 0xFFC169, 0xAB6011))
+            }
+            Spacer()
+            if (source != fc::local_source) {
+                Tooltip(text: fc::tr(lang, "home.node.feedEdit")) {
+                    Action(height: 32, pad_x: 9, gap: 6, normal: tone(dark, 0x22385B, 0xE6F0FF),
+                           run: { manage(fc::NodeDraft::edit(directory.profile(source), directory.revision)); }) {
+                        Icon(glyph: fc::Glyph::gear, size: 16, color: blue(dark))
+                        if (metrics.info > 630 && !sweep.show_status()) {
+                            Label(value: fc::tr(lang, "home.node.feedEdit"), size: 13, color: blue(dark), weight: 500)
+                        }
+                    }
+                }
+            }
+            if (!directory.profile(source).needs_link()) {
+                Tooltip(text: fc::tr(lang, sweep.proxy ? "speed.proxyTip" : "speed.tcpTip")) {
+                    SortPicker(method: true, sorted: sweep.proxy, pick: { (next) => method(next); })
+                }
+                SortPicker(sorted: sorted, pick: { (next) => sorted = next; })
+            }
+        }
+        Spacer(height: 10)
+        Hairline()
+        Spacer(height: 8)
+        SourcePages(directory: directory, source: source, selection: selection, tall: metrics.list,
+                    empty_flying: empty_flying, sweep: sweep, sorted: sorted,
+                    choose: { (id) => choose(id); }, add: { add(); },
+                    manage: { (item) => manage(fc::NodeDraft::edit(item, directory.revision)); })
+    }
+}
+
+@View NodesHeader {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context motion: Bool = true
+    let home: fc::Home
+    let directory: fc::NodeDirectory
+    let source: Int
+    let timeout_ms: Int
+    let metrics: fc::NodeMetrics
+    let dialog: NodeOperation
+    let sweep: fc::NodeSweep
+    @Event edit: (fc::Home) -> Void
+    @Event browse: (Bool) -> Void
+    @Event test: (fc::NodeSweep) -> Void
+    @Event launch: (NodeOperation) -> Void
+    Row(width: .fill, height: metrics.height, gap: metrics.gap) {
+        SourceSummary(directory: directory, metrics: metrics, selected: source, profile: directory.profile(source), pick: { (id) =>
+            if (id == source) return;
+            if (id != fc::local_source) edit(fc::select_subscription(home, id));
+            browse(id == fc::local_source);
+        })
+        NodeTools(metrics: metrics, home: home, source: source, profile: directory.profile(source), proxy: sweep.proxy,
+                  flying: motion ? dialog : NodeOperation::none,
+                  has_nodes: directory.count(source) > 0,
+                  testing: !sweep.stale(directory.revision) && sweep.running() && sweep.source == source, speed: {
+            if (sweep.running() && !sweep.stale(directory.revision)) {
+                if (sweep.source != source) feedback.warning("speed.busy");
+                else {
+                    test(fc::NodeSweep::mode(sweep.proxy));
+                    feedback.warning("speed.cancelled");
+                }
+            } else {
+                const auto next = sweep.proxy ? directory.proxy_sweep(source, timeout_ms) : directory.start_sweep(source, timeout_ms);
+                if (next.samples.empty()) feedback.warning(sweep.proxy ? "home.route.noDelay" : "speed.noTCP");
+                else test(next);
+            }
+        }, subscribe: { launch(NodeOperation::subscribe); },
+           add: { launch(NodeOperation::add); })
+    }
+}
+
+@View NodesPage {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context motion: Bool = true
+    let home: fc::Home
+    let directory: fc::NodeDirectory
+    let source: Int
+    let timeout_ms: Int
+    let metrics: fc::NodeMetrics
+    @Event choose: (String) -> Void
+    @Event browse: (Bool) -> Void
+    @Event edit: (fc::Home) -> Void
+    @State dialog: NodeOperation = .none
+    @State closing: Bool = false
+    @State form_id: Int = 0
+    @Context feed_status: fc::feed::Status = fc::feed::Status{}
+    @State importing: Int = 0
+    @State problem: String = ""
+    @State sweep: fc::NodeSweep = fc::NodeSweep{}
+    @State entry: fc::NodeDraft = fc::NodeDraft{}
+    @Event manage: (Bool) -> Void
+
+    Column(width: .fill, height: .fill, gap: metrics.gap) {
+        NodesHeader(home: home, directory: directory, metrics: metrics, source: source,
+                    dialog: dialog, sweep: sweep, timeout_ms: timeout_ms, edit: { (next) => edit(next); },
+                    browse: { (local) => browse(local); }, test: { (next) => sweep = next; },
+                    launch: { (kind) => problem = ""; form_id = form_id + 1; dialog = kind; })
+        NodeResults(directory: directory, source: source, metrics: metrics, sweep: sweep,
+                    method: { (next) =>
+                        if (next == sweep.proxy) return;
+                        if (sweep.running()) feedback.warning("speed.cancelled");
+                        sweep = fc::NodeSweep::mode(next);
+                    },
+                    selection: home.yaml_target.empty() && home.selected >= 0 && home.active_group.empty() ? fc::endpoints()[home.selected].id : "",
+                    empty_flying: motion && dialog == NodeOperation::empty_add, choose: { (id) => choose(id); },
+                    manage: { (target) =>
+                        if (fc::feed::service().status().busy) { feedback.warning("notice.busy"); return; }
+                        entry = target;
+                        manage(true);
+                        problem = "";
+                        form_id = form_id + 1;
+                        dialog = NodeOperation::manage;
+                    },
+                    add: {
+                        problem = "";
+                        form_id = form_id + 1;
+                        dialog = source == fc::local_source ? NodeOperation::empty_add : NodeOperation::subscribe;
+                    })
+    }
+    node {
+        timer(enabled: sweep.stale(directory.revision), delay_ms: 0, on_timeout: {
+            if (sweep.stale(directory.revision)) sweep = fc::NodeSweep::mode(sweep.proxy);
+        })
+    }
+    node {
+        timer(enabled: !sweep.stale(directory.revision) && sweep.show_status(), restart: sweep.tick,
+              delay_ms: sweep.running() ? 95 : 1850, on_timeout: {
+                  if (sweep.stale(directory.revision)) return;
+                  auto next = sweep;
+                  next.poll();
+                  if (sweep.running() && !next.running()) {
+                      auto updated = home;
+                      if (fc::record_sweep(updated, next)) edit(updated);
+                      if (next.success()) feedback.success(next.summary());
+                      else feedback.warning(next.summary());
+                  }
+                  sweep = next;
+              })
+    }
+    node {
+        timer(enabled: importing != 0 && feed_status.ticket == importing && !feed_status.busy, delay_ms: 0, on_timeout: {
+            if (importing != feed_status.ticket || feed_status.busy) return;
+            importing = 0;
+            if (!feed_status.error.empty()) problem = fc::tr(lang, feed_status.error);
+            else {
+                sweep = fc::NodeSweep::mode(sweep.proxy);
+                if (motion || dialog == NodeOperation::manage) closing = true; else dialog = NodeOperation::none;
+            }
+        })
+    }
+    if (dialog == NodeOperation::manage) {
+        for (ticket in std::array{form_id}) key(ticket) {
+            ManageEntry(home: home, draft: entry, problem: problem, loading: importing != 0, closing: closing,
+                        change: { (next) => entry = next; problem = ""; },
+                        dismiss: {
+                            if (importing) fc::feed::service().cancel(importing);
+                            importing = 0;
+                            closing = true;
+                        },
+                        retired: {
+                            if (importing) fc::feed::service().cancel(importing);
+                            importing = 0;
+                            entry = fc::NodeDraft{};
+                            manage(false);
+                            dialog = NodeOperation::none;
+                            closing = false;
+                        },
+                        submit: { (remove) =>
+                if (closing || importing) return;
+                const bool local = entry.target.starts_with("n");
+                if (fc::feed::service().status().busy) { feedback.warning("notice.busy"); return; }
+                if (entry.revision != directory.revision) {
+                    problem = fc::tr(lang, "home.node.stale");
+                    return;
+                }
+                if (!remove) {
+                    problem = entry.problem(local);
+                    if (local && !fc::has_flag(entry.code)) problem = fc::tr(lang, "home.node.invalidCode");
+                    if (!problem.empty()) { feedback.warning("notice.check_input"); return; }
+                    if (!local && !entry.link.empty()) {
+                        importing = fc::feed::service().replace(source, entry);
+                        if (!importing) problem = fc::tr(lang, "notice.busy");
+                        return;
+                    }
+                }
+                const auto result = remove ? fc::remove_entry(home, entry) :
+                    local ? fc::edit_local(home, entry) : fc::edit_subscription(home, entry);
+                problem = fc::catalog_problem();
+                edit(result);
+                if (!problem.empty()) feedback.error("notice.change_failed");
+                else {
+                    closing = true;
+                    sweep = fc::NodeSweep::mode(sweep.proxy);
+                }
+            })
+        }
+    } else if (dialog != NodeOperation::none) {
+        for (ticket in std::array{form_id}) key(ticket) {
+            NodeForm(local: dialog != NodeOperation::subscribe, empty_add: dialog == NodeOperation::empty_add,
+                     preset: directory.profile(source).needs_link() ? directory.profile(source).name : "",
+                     origin_gone: dialog == NodeOperation::empty_add && directory.count(fc::local_source) != 0,
+                     metrics: metrics, problem: problem, closing: closing, loading: importing != 0,
+                     dismiss: {
+                         if (importing) fc::feed::service().cancel(importing);
+                         importing = 0;
+                         if (motion) closing = true; else dialog = NodeOperation::none;
+                     },
+                     retired: { dialog = NodeOperation::none; closing = false; },
+                     submit: { (draft, to_local) =>
+                if (closing || importing) return;
+                problem = draft.problem(to_local);
+                if (!problem.empty()) { feedback.warning("notice.check_input"); return; }
+                if (to_local && !fc::has_flag(draft.code)) {
+                    problem = fc::tr(lang, "home.node.invalidCode");
+                    feedback.warning("home.node.invalidCode");
+                    return;
+                }
+                if (!to_local) {
+                    importing = fc::feed::service().add(draft.name, draft.link, draft.from_file, draft.refresh_hours);
+                    if (!importing) problem = fc::tr(lang, "notice.busy");
+                    return;
+                }
+                const auto result = fc::add_local(home, draft);
+                problem = fc::catalog_problem();
+                edit(result);
+                if (!problem.empty()) feedback.error("notice.change_failed");
+                else {
+                    browse(to_local);
+                    if (motion) closing = true; else dialog = NodeOperation::none;
+                    sweep = fc::NodeSweep::mode(sweep.proxy);
+                }
+            })
+        }
+    }
+}

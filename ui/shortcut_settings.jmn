@@ -1,0 +1,149 @@
+import "std"
+import cpp "i18n.h"
+import cpp "title_feedback.h"
+import "base.jmn"
+import "network_visuals.jmn"
+import "config_dialog.jmn"
+import cpp "shortcut_settings.h"
+
+// Mount only while recording. A JMN event invalidates the recorder even if
+// the native hotkey happens to match the chord already shown in the field.
+@View RegisteredChord {
+    @Event captured: (String) -> Void
+    node {
+        timer(delay_ms: 0, on_timeout: {
+            fc::bind_shortcut_recorder(::jmn::dsl_runtime::bind_view_callback(*this, [this](std::string value) {
+                captured(std::move(value));
+            }));
+        })
+    }
+}
+
+@View ShortcutRecorder {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let chord: String
+    @Event record: (String) -> Bool
+    @State editing: Bool = false
+    @State ring: Bool = false
+    @State over: Bool = false
+
+    node {
+        layout(width: 184, height: 32)
+        stack(h: .center, v: .center)
+        paint(color: editing ? tone(dark, 0x263F66, 0xE6EFFF) :
+                     over ? tone(dark, 0x2A374E, 0xE7EEF9) : canvas_bg(dark), radius: 7)
+        border(width: 1.5, radius: 7, color: editing || ring ? blue(dark) : line_color(dark))
+        transform(scale_x: editing ? 1.03f : 1.f, scale_y: editing ? 1.03f : 1.f, pivot_x: .5, pivot_y: .5)
+        transition(enabled: motion, background_color: TweenSpec::ease_out(.15), border_color: TweenSpec::ease_out(.15),
+                   scale_x: SpringSpec::snappy(), scale_y: SpringSpec::snappy())
+        focus(on_state: { (focused, visible) => ring = focused && visible; if (!focused) editing = false; })
+        input(on_state: { (h, p) => over = h; }, on_click: { editing = !editing; })
+        keyboard(text_input: false, on_key: { (ev) =>
+            if (!editing || ev.key == Key::Tab) return false;
+            if (!ev.pressed || ev.repeated) return true;
+            if (ev.key >= Key::LeftShift && ev.key <= Key::RightSuper) return true;
+            if (ev.key == Key::Escape || record(fc::shortcut_chord(ev.key, ev.modifiers))) editing = false;
+            return true;
+        })
+        if (editing) {
+            RegisteredChord(captured: { (value) => if (editing && record(value)) editing = false; })
+        }
+        Label(value: editing ? fc::tr(lang, "settings.shortcut.record") : chord.empty() ? fc::tr(lang, "settings.shortcut.add") : chord, size: 13, weight: 500,
+              color: editing ? blue(dark) : chord.empty() ? sub(dark) : ink(dark))
+    }
+}
+
+@View ShortcutSettings {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    @Event retired: () -> Void
+    @State form: fc::ShortcutDraft = fc::ShortcutDraft{}
+    @State warning: String = fc::global_shortcut_conflict()
+    @State closing: Bool = false
+
+    ConfigDialog(max_width: 580, pad: 20, gap: 12, closing: closing, retired: { retired(); }) {
+        header {
+            Row(width: .fill) {
+                SectionTitle(title: fc::tr(lang, "settings.shortcut.title"), glyph: fc::Glyph::type)
+                Spacer()
+                Label(value: fc::tr(lang, "settings.shortcut.scope"), size: 12, color: sub(dark))
+            }
+            Spacer(height: 10)
+            if (!form.initial.readable || !warning.empty()) {
+                Label(value: form.initial.readable ? warning : fc::tr(lang, "settings.shortcut.unreadable"),
+                      size: 12.5, color: tone(dark, 0xFF997E, 0xBB4625))
+            } else {
+                Label(value: fc::tr(lang, "settings.shortcut.help"),
+                      size: 12.5, color: sub(dark))
+            }
+        }
+        Column(width: .fill, gap: 3) {
+            for (id in option_indices(int(form.edited.keys.size()))) key(id) {
+                if (id == 6) { Hairline() }
+                Row(width: .fill, height: tight(window) ? 37 : 41, gap: 10) {
+                    Label(value: fc::shortcut_action(id, lang), size: 13.5)
+                    Spacer()
+                    ShortcutRecorder(chord: form.edited.keys[id], record: { (chord) =>
+                        auto next = form;
+                        warning = fc::assign_shortcut(next.edited, id, chord);
+                        if (!warning.empty()) return false;
+                        form = next;
+                        return true;
+                    })
+                    node {
+                        layout(width: 100, height: 32)
+                        layer(opacity: form.edited.keys[id].empty() ? .43f : 1.f)
+                        transition(enabled: motion, opacity: TweenSpec::ease_out(.16))
+                        Action(width: 100, height: 32, gap: 7, run: {
+                            auto next = form;
+                            warning = fc::toggle_global_shortcut(next.edited, id);
+                            if (warning.empty()) form = next;
+                        }) {
+                            Label(value: fc::tr(lang, "settings.shortcut.global"), size: 12.5,
+                                  color: form.edited.global[id] ? blue(dark) : sub(dark))
+                            SwitchTrack(checked: form.edited.global[id])
+                        }
+                    }
+                    if (form.edited.keys[id].empty()) {
+                        Spacer(width: 32)
+                    } else {
+                        Action(width: 32, height: 32, run: {
+                            auto next = form;
+                            next.edited.keys[id].clear();
+                            next.edited.global[id] = false;
+                            form = next;
+                            warning = "";
+                        }) {
+                            Icon(glyph: fc::Glyph::trash, size: 15)
+                        }
+                    }
+                }
+            }
+        }
+        footer {
+            Row(width: .fill, height: 35, gap: 10) {
+                Action(pad_x: 9, height: 35, run: { form = fc::ShortcutDraft{form.initial, fc::ShortcutBindings{}}; warning = ""; }) {
+                    Icon(glyph: fc::Glyph::reload, size: 14, color: blue(dark))
+                    Label(value: fc::tr(lang, "settings.shortcut.reset"), size: 13, color: blue(dark))
+                }
+                Spacer()
+                Action(width: 74, height: 35, normal: tone(dark, 0x273348, 0xEDF2F9), run: { closing = true; }) {
+                    Label(value: fc::tr(lang, "settings.cancel"), size: 13.5)
+                }
+                if (form.initial.readable) {
+                    Action(width: 88, height: 35, normal: fc::rgb(0x3578EF), hover: fc::rgb(0x478AFF), run: {
+                        warning = fc::save_shortcuts(form.initial, form.edited);
+                        feedback.saved(warning.empty());
+                        if (warning.empty()) closing = true;
+                    }) {
+                        Label(value: fc::tr(lang, "settings.save"), size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,141 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "overview.jmn"
+import "network_visuals.jmn"
+import "config_dialog.jmn"
+import "config_lan.jmn"
+import cpp "config_demo.h"
+
+@View SettingName {
+    @Context dark: Bool = true
+    let title: String
+    let field: String
+    let topic: String = ""
+    Column(grow: 1, cross: .start, gap: 3) {
+        Row(gap: 4) {
+            Label(value: title, size: 14, weight: 500)
+            if (!topic.empty()) { HelpTip(topic: topic) }
+        }
+        if (!tight(window)) {
+            Label(value: field, size: 12.5, family: "Consolas", color: sub(dark))
+        }
+    }
+}
+
+@View ConfigSwitch {
+    let title: String
+    let field: String
+    let topic: String
+    let value: Bool
+    let tall: Float
+    @Event toggle: () -> Void
+    Action(width: .fill, height: tall, start: true, run: { toggle(); }) {
+        SettingName(title: title, field: field, topic: topic)
+        SwitchTrack(checked: value)
+    }
+}
+
+@View MixedPort {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let port: Int
+    let tall: Float
+    @Event change: (Int) -> Void
+    @State draft: String = ""
+    @State editing: Bool = false
+    @State original: Int = 0
+    Row(width: .fill, height: tall, gap: 6) {
+        SettingName(title: fc::tr(lang, "config.general.port"), field: "mixed-port", topic: "port")
+        if (editing && (original > 0 || !draft.empty()) && fc::parse_mixed_port(draft) == 0) {
+            Label(value: "1–65535", size: 12, color: tone(dark, 0xFFAC82, 0xBC4727))
+        }
+        Column(width: 100) {
+            TextField(value: editing ? draft : port > 0 ? std::to_string(port) : "", select_on_focus: true,
+                      placeholder: port > 0 ? "1–65535" : "—", clearable: false,
+                      background_color: tone(dark, 0x111927, 0xF5F8FD),
+                      border_color: editing && (original > 0 || !draft.empty()) && fc::parse_mixed_port(draft) == 0 ?
+                                    tone(dark, 0xFFAC82, 0xBC4727) : line_color(dark),
+                      on_focus: { original = port; draft = port > 0 ? std::to_string(port) : ""; editing = true; },
+                      on_blur: { editing = false; },
+                      on_submit: { (v) => original = port; draft = port > 0 ? std::to_string(port) : ""; },
+                      on_change: { (v) =>
+                          draft = v;
+                          const int n = fc::parse_mixed_port(v);
+                          const int next = n > 0 ? n : original;
+                          if (next != port) change(next);
+                      })
+        }
+    }
+}
+
+@View ConfigNetworkSwitches {
+    @Context lang: fc::Language = fc::Language::zh
+    let profile: fc::mihomo::Profile
+    let sizes: fc::ConfigLayout
+    @Event change: (fc::mihomo::Profile) -> Void
+    Column(width: .fill, cross: .stretch) {
+        ConfigSwitch(tall: sizes.setting, title: fc::tr(lang, "config.general.ipv6"), field: "ipv6", topic: "ipv6", value: profile.ipv6,
+                     toggle: { auto p = profile; p.ipv6 = !p.ipv6; change(p); })
+        Hairline()
+        ConfigSwitch(tall: sizes.setting, title: fc::tr(lang, "config.general.delay"), field: "unified-delay", topic: "delay", value: profile.unified_delay,
+                     toggle: { auto p = profile; p.unified_delay = !p.unified_delay; change(p); })
+        Hairline()
+        ConfigSwitch(tall: sizes.setting, title: fc::tr(lang, "config.general.tcp"), field: "tcp-concurrent", topic: "tcp", value: profile.tcp_concurrent,
+                     toggle: { auto p = profile; p.tcp_concurrent = !p.tcp_concurrent; change(p); })
+    }
+}
+
+@View ConfigModeRow {
+    @Context lang: fc::Language = fc::Language::zh
+    let profile: fc::mihomo::Profile
+    let sizes: fc::ConfigLayout
+    @Event change: (fc::mihomo::Profile) -> Void
+    Row(width: .fill, height: sizes.setting) {
+        SettingName(title: fc::tr(lang, "config.general.mode"), field: "mode")
+        Column(width: sizes.compact ? 174 : 210) {
+            ModeBar(selected: profile.mode == "global" ? fc::ProxyMode::global :
+                              profile.mode == "direct" ? fc::ProxyMode::direct : fc::ProxyMode::rule,
+                    slot_width: sizes.compact ? 56 : 68, mode: { (choice) =>
+                        auto next = profile;
+                        next.mode = choice == fc::ProxyMode::global ? "global" :
+                                    choice == fc::ProxyMode::direct ? "direct" : "rule";
+                        change(next);
+                    })
+        }
+    }
+}
+
+@View ConfigBasics {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::mihomo::Profile
+    let sizes: fc::ConfigLayout
+    @Event change: (fc::mihomo::Profile) -> Void
+    Pane(width: sizes.left, height: .fill, grow: 0, inner: sizes.pad) {
+        Row(width: .fill, height: 32) {
+            SectionTitle(title: fc::tr(lang, "config.general.title"), glyph: fc::Glyph::sliders)
+        }
+        Spacer(height: tight(window) ? 6 : 10)
+        ConfigModeRow(profile: profile, sizes: sizes, change: { (p) => change(p); })
+        Hairline()
+        MixedPort(tall: sizes.setting, port: profile.mixed_port_set ? profile.mixed_port : 0, change: { (n) =>
+            auto p = profile;
+            p.mixed_port_set = n > 0;
+            p.mixed_port = n > 0 ? n : 7890;
+            change(p);
+        })
+        Hairline()
+        Row(width: .fill, height: sizes.setting) {
+            SettingName(title: fc::tr(lang, "config.general.log_level"), field: "log-level")
+            Column(width: 120) {
+                ConfigSelect(choices: fc::config_log_levels(lang), selected: profile.log_level,
+                             pick: { (id) => auto p = profile; p.log_level = id; change(p); })
+            }
+        }
+        Hairline()
+        ConfigLanRow(profile: profile, sizes: sizes, change: { (p) => change(p); })
+        Hairline()
+        ConfigNetworkSwitches(profile: profile, sizes: sizes, change: { (p) => change(p); })
+    }
+}

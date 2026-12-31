@@ -1,0 +1,168 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import cpp "node_view.h"
+
+@View SourceTab {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let source: Int
+    let profile: fc::Subscription
+    let wide: Float
+    let active: Bool
+    @Event choose: () -> Void
+    Tooltip(text: fc::subscription_label(lang, profile).size() > 13 ? fc::subscription_label(lang, profile) : "") {
+        node {
+            layout(width: wide, height: 42)
+            stack(h: .center, v: .end)
+            Action(width: wide, height: 42, radius: 6, pad_x: 4, gap: 7,
+                   hover: tone(dark, 0x202D44, 0xF3F7FE), run: { choose(); }) {
+                if (source == fc::local_source) {
+                    Icon(glyph: fc::Glyph::monitor, size: 16, color: active ? blue(dark) : sub(dark))
+                }
+                node {
+                    layout(max_width: wide - (source == fc::local_source ? 32 : 12), pad_bottom: 2)
+                    Label(value: fc::subscription_label(lang, profile), weight: active ? 600 : 500,
+                          size: wide < 122 ? 13 : 14, color: active ? blue(dark) : sub(dark))
+                }
+            }
+            node {
+                layout(width: std::min(wide * .75f, 104.f), height: 3)
+                paint(color: tone(dark, 0x659FFF, 0x367EFA), radius: 2)
+                transform(scale_x: active ? 1.f : 0.f, pivot_x: 0.5)
+                transition(enabled: motion, scale_x: TweenSpec::ease_out(0.22))
+                hit_test(policy: .none)
+            }
+        }
+    }
+}
+
+@View RailArrow {
+    @Context dark: Bool = true
+    let right: Bool
+    let enabled: Bool
+    @Event seek: () -> Void
+    Action(width: 26, height: 29, run: { if (enabled) seek(); }) {
+        node {
+            layout(width: 15, height: 15)
+            transform(rotation_deg: right ? 0 : 180, pivot_x: 0.5, pivot_y: 0.5)
+            Icon(glyph: fc::Glyph::right, size: 15,
+                 color: enabled ? blue(dark) : tone(dark, 0x475366, 0xBDC9D9))
+        }
+    }
+}
+
+@View SourceTabs {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let sources: List<Int>
+    let profiles: List<fc::Subscription>
+    let rail: fc::SourceRail
+    let selected: Int
+    @Event pick: (Int) -> Void
+    @State offset: Float = 0
+    @State shown: Int = -1
+    @State span: Float = 0
+    Row(width: .fill, height: 42) {
+        if (rail.local > 0) {
+            SourceTab(source: fc::local_source, profile: profiles[fc::local_source], wide: rail.local, active: selected == fc::local_source,
+                      choose: { pick(fc::local_source); })
+            if (!sources.empty()) {
+                node {
+                    layout(width: 9, height: 24)
+                    stack(h: .center, v: .center)
+                    node { layout(width: 1, height: 17) paint(color: line_color(dark)) }
+                }
+            }
+        }
+        if (!sources.empty()) {
+            node {
+                layout(width: 0, height: 0)
+                timer(enabled: selected != shown || span != rail.viewport, delay_ms: 0, on_timeout: {
+                    shown = selected; span = rail.viewport;
+                    offset = rail.reveal(offset, selected);
+                })
+            }
+            if (rail.arrows) {
+                RailArrow(right: false, enabled: offset > 0.5f, seek: { offset = rail.step(offset, false); })
+            }
+            // The overlay takes horizontal gestures. Pass vertical wheel deltas
+            // through to a scroll area with the same range for conventional mice.
+            ScrollView(width: rail.viewport, height: 42, allow_y: rail.arrows, offset_y: offset,
+                       chain: false, on_scroll: { (x,y) => offset = y; }) {
+                Spacer(height: rail.extent() + 42)
+                bars {
+                    ScrollView(width: rail.viewport, height: 42, allow_x: true, allow_y: false, chain: true,
+                               elastic: motion, motion_x: motion ? TweenSpec::ease_out(0.20) : TweenSpec::linear(0),
+                               offset_x: offset, on_scroll: { (x,y) => offset = x; }) {
+                        Row(width: rail.tab * rail.count, height: 42) {
+                            for (id in sources) key(id) {
+                                SourceTab(source: id, profile: profiles[id], wide: rail.tab, active: selected == id,
+                                          choose: { offset = rail.reveal(offset, id); pick(id); })
+                            }
+                        }
+                    }
+                }
+            }
+            if (rail.arrows) {
+                RailArrow(right: true, enabled: offset < rail.extent() - 0.5f, seek: { offset = rail.step(offset, true); })
+            }
+        }
+    }
+}
+
+@View SourceSummary {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    let metrics: fc::NodeMetrics
+    let selected: Int
+    let directory: fc::NodeDirectory
+    let profile: fc::Subscription
+    @Event pick: (Int) -> Void
+    node {
+        layout(width: metrics.info, height: metrics.height, pad_x: metrics.inner,
+               pad_top: tight(window) ? 4 : 8, pad_bottom: tight(window) ? 12 : 17)
+        linear(axis: .vertical, cross: .stretch)
+        paint(color: page_panel_bg(dark, daffy_background), radius: 13)
+        border(width: 1, radius: 13, color: glass_edge(dark, daffy_background, line_color(dark)))
+        SourceTabs(sources: directory.remote, profiles: directory.profiles,
+                   rail: fc::SourceRail(metrics.info - metrics.inner * 2, int(directory.remote.size())), selected: selected,
+                   pick: { (source) => pick(source); })
+        Hairline()
+        if (selected == fc::local_source) {
+            Spacer()
+            Row(width: .fill, height: 24, gap: 7) {
+                Icon(glyph: fc::Glyph::file, size: 16)
+                Label(value: fc::tr(lang, "home.node.localHint"), color: sub(dark), size: 12.5)
+                Spacer()
+                Label(value: fc::tf(lang, "home.node.count", directory.count(selected)), size: 13, color: blue(dark), weight: 600)
+            }
+            Spacer()
+        } else if (profile.needs_link()) {
+            Spacer()
+            Row(width: .fill, height: 24, gap: 7) {
+                Icon(glyph: fc::Glyph::info, size: 16, color: blue(dark))
+                Label(value: fc::tr(lang, "feed.unlinked"), size: 13, weight: 500, color: blue(dark))
+            }
+            Spacer()
+        } else {
+            Spacer()
+            Row(width: .fill, height: 22, gap: 5) {
+                Label(value: profile.usage_text(), color: ink(dark), size: 13, weight: 600)
+                Label(value: "/ " + profile.total_text(), color: sub(dark), size: 12.5)
+                if (metrics.info >= 440) {
+                    Spacer(width: 3)
+                    Label(value: profile.percent(), color: blue(dark), size: 12.5, weight: 600)
+                }
+                Spacer()
+                Icon(glyph: fc::Glyph::calendar, size: 14)
+                Label(value: profile.expires.empty() ? fc::tr(lang, "feed.expiry") : fc::tf(lang, "home.expires", profile.expires), color: sub(dark), size: 12.5)
+            }
+            Spacer(height: tight(window) ? 9 : 11)
+            ProgressBar(value: profile.fraction(), height: 6,
+                        track_color: tone(dark, 0x2D384E, 0xE5EDF9), fill_color: tone(dark, 0x5896FF, 0x367FF9))
+        }
+    }
+}

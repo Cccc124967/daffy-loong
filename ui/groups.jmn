@@ -1,0 +1,266 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import "wire_board.jmn"
+import cpp "wire_board.h"
+import cpp "group_view.h"
+import cpp "home_proxy.h"
+import "modal_glass.jmn"
+import "route_slots.jmn"
+import "route_views.jmn"
+
+// One window-level modal owns the backdrop through list → editor switches.
+// Keep the outgoing form and its canvas state alive until the close fades out.
+@View GroupModal {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let home: fc::Home
+    let sheet: fc::GroupSheet
+    @Event edit: (fc::Home) -> Void
+    @Event change: (fc::GroupSheet) -> Void
+    @State visible: Bool = false
+    @State dim: Bool = false
+    @State closing: Bool = false
+    @State pending: fc::GroupSheet = fc::GroupSheet{}
+
+    node {
+        popover(attach: .window, kind: .modal, on_dismiss: {
+            if (!closing) { pending = fc::GroupSheet{}; closing = true; visible = false; dim = false; }
+        })
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        hit_test(policy: .opaque)
+        timer(enabled: !visible && !closing, delay_ms: 0, on_timeout: { visible = true; dim = true; })
+        node {
+            timer(enabled: closing, delay_ms: motion ? 195 : 0, on_timeout: {
+                const auto next = pending;
+                closing = false;
+                pending = fc::GroupSheet{};
+                change(next);
+            })
+        }
+        DialogBackdrop(shown: dim)
+        node {
+            layout(width: sheet.page == fc::GroupSheet::Page::editor ? fc::WireFrame(window.width(), window.height()).width : 640.f,
+                   height: sheet.page == fc::GroupSheet::Page::editor ? fc::WireFrame(window.width(), window.height()).height : std::min(600.f, window.height() - 48.f),
+                   pad: 20)
+            stack(h: .stretch, v: .stretch)
+            paint(color: panel_bg(dark), radius: 16)
+            shadow(color: fc::rgb(0x061834, dark ? 0.36f : 0.16f), radius: 16, blur: 22, offset_y: 8)
+            clip(enabled: true, radius: 16)
+            hit_test(policy: .opaque)
+            input(enabled: !closing)
+            layer(opacity: visible || !motion ? 1.f : 0.f)
+            transform(scale_x: visible || !motion ? 1.f : 0.8f, scale_y: visible || !motion ? 1.f : 0.8f,
+                      pivot_x: 0.5, pivot_y: 0.5)
+            transition(enabled: motion, opacity: TweenSpec::ease_out(visible ? 0.20 : 0.18),
+                       scale_x: visible ? SpringSpec{340.f, 24.f} : SpringSpec::snappy(),
+                       scale_y: visible ? SpringSpec{340.f, 24.f} : SpringSpec::snappy())
+            GroupContent(home: home, sheet: sheet, frame: fc::WireFrame(window.width(), window.height()), edit: { (next) => edit(next); },
+                         change: { (next) =>
+                             if (closing) return;
+                             if (!motion || next.page == sheet.page) { change(next); return; }
+                             pending = next;
+                             closing = true;
+                             visible = false;
+                             dim = next.page != fc::GroupSheet::Page::closed;
+                         })
+        }
+    }
+}
+
+@View GroupContent {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let home: fc::Home
+    let sheet: fc::GroupSheet
+    let frame: fc::WireFrame
+    @Event edit: (fc::Home) -> Void
+    @Event change: (fc::GroupSheet) -> Void
+    if (sheet.page == fc::GroupSheet::Page::list) {
+        GroupList(home: home, items: fc::group_items(home), edit: { (next) => edit(next); }, change: { (next) => change(next); })
+    } else if (sheet.page == fc::GroupSheet::Page::pins) {
+        if (sheet.base.catalog_revision != home.catalog_revision) {
+            Column(width: .fill, height: .fill, main: .center, cross: .center, gap: 14) {
+                Label(value: fc::tr(lang, "home.route.arrangeStale"), color: sub(dark))
+                Action(height: 32, pad_x: 12, normal: tone(dark, 0x263F64, 0xE6F0FF),
+                       run: { change(fc::GroupSheet::arrange(home, sheet.slot)); }) {
+                    Label(value: fc::tr(lang, "home.route.arrange"), size: 13, color: blue(dark))
+                }
+            }
+        } else {
+            RouteSlots(sheet: sheet, grid: fc::shortcut_grid(sheet.base, sheet.pins),
+                       edit: { (next) => edit(next); }, change: { (next) => change(next); })
+        }
+    } else {
+        for (revision in std::array{sheet.base.catalog_revision}) key(revision) {
+            GroupWindow(sheet: sheet, frame: frame, edit: { (next) => edit(next); }, change: { (next) => change(next); })
+        }
+    }
+}
+
+@View GroupList {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    @State bar: ScrollMetrics
+    let home: fc::Home
+    let items: List<fc::GroupItem>
+    @Event edit: (fc::Home) -> Void
+    @Event change: (fc::GroupSheet) -> Void
+    Column(width: .fill, height: .fill, gap: 12) {
+        Row(width: .fill, height: 32, gap: 14) {
+            SectionTitle(title: fc::tr(lang, "home.route.choose"), glyph: fc::Glyph::connections)
+            Spacer()
+            Action(height: 30, pad_x: 9, normal: tone(dark, 0x263F64, 0xE6F0FF),
+                   run: { change(fc::GroupSheet::editor(home)); }) {
+                Label(value: fc::tr(lang, "home.route.new"), size: 13, weight: 500, color: blue(dark))
+            }
+            Action(width: 30, height: 30, run: { change(fc::GroupSheet{}); }) {
+                Icon(glyph: fc::Glyph::close, size: 16)
+            }
+        }
+        if (items.empty()) {
+            Column(width: .fill, grow: 1, main: .center, cross: .center, gap: 12) {
+                Icon(glyph: fc::Glyph::plane, size: 36, color: blue(dark))
+                Label(value: fc::tr(lang, "home.route.noNodes"), size: 14, color: sub(dark))
+            }
+        } else {
+            ScrollView(height: 0, grow: 1, chain: false, elastic: motion,
+                       offset_y: bar.y, on_metrics: { (m) => bar = m; }) {
+                bars {
+                    ScrollBar(metrics: bar, thickness: 4, track_color: clear(),
+                              thumb_color: tone(dark, 0x465671, 0xC1D0E7), on_seek: { (y) => bar.y = y; })
+                }
+                node {
+                    layout(width: .fill, pad_right: 12)
+                    linear(axis: .vertical, gap: 5, cross: .stretch)
+                    for (item in items) key(item.group.id) {
+                        GroupLine(item: item, full: home.favorites.size() == fc::favorite_limit,
+                            pick: {
+                                if (!fc::home_proxy().allow_change(feedback)) return;
+                                const auto next = fc::select_group(home, item.group.id);
+                                edit(next);
+                                if (next.saved && fc::current_group(next).id == item.group.id) change(fc::GroupSheet{});
+                            },
+                            modify: { change(fc::GroupSheet::editor(home, item.group, true)); },
+                            pin: { edit(fc::toggle_pin(home, item.index)); })
+                    }
+                }
+            }
+        }
+        Column(width: .fill) {
+            Hairline()
+            Spacer(height: 11)
+            Row(width: .fill, height: 25) {
+                Label(value: !home.saved ? fc::tr(lang, "home.route.io") :
+                             home.favorites.size() == fc::favorite_limit ? fc::tr(lang, "home.route.pinsFull") :
+                             fc::tr(lang, "home.route.hint"), size: 12, color: sub(dark))
+                Spacer()
+                Label(value: std::to_string(home.favorites.size()) + " / 4", size: 12, color: blue(dark))
+            }
+        }
+    }
+}
+
+@View GroupWindow {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context route_owner: String = ""
+    let sheet: fc::GroupSheet
+    let frame: fc::WireFrame
+    @Event edit: (fc::Home) -> Void
+    @Event change: (fc::GroupSheet) -> Void
+
+    // Keep the canvas fixed while the catalog scrolls independently.
+    Column(width: .fill, height: .fill, gap: 12) {
+        Row(width: .fill, height: 30, gap: 12) {
+            SectionTitle(title: sheet.entry.id.empty() ? fc::tr(lang, "home.route.create") : fc::tr(lang, "home.route.edit"), glyph: fc::Glyph::connections)
+            Spacer()
+            Action(width: 30, height: 30, run: { change(fc::GroupSheet{}); }) {
+                Icon(glyph: fc::Glyph::close, size: 16)
+            }
+        }
+        Row(width: .fill, height: 36, gap: 12) {
+            Label(value: fc::tr(lang, "home.route.name"), size: 13, weight: 500)
+            TextField(width: 218, placeholder: fc::tr(lang, "home.route.nameHint"), max_length: 24,
+                      value: sheet.entry.name, autofocus: sheet.entry.id.empty(),
+                      on_change: { (v) => auto next = sheet; next.entry.name = v; next.warning.clear(); change(next); })
+            Label(value: fc::tr(lang, "home.route.note"), size: 13, weight: 500)
+            TextField(width: .auto, grow: 1, placeholder: fc::tr(lang, "home.route.noteHint"), max_length: 64,
+                      value: sheet.entry.note, on_change: { (v) => auto next = sheet; next.entry.note = v; change(next); })
+        }
+        WireStudio(frame: frame, graph: sheet.graph, change: { (graph) =>
+            auto next = sheet; next.graph = graph; next.confirm = false; next.warning.clear(); change(next);
+        })
+        Column(width: .fill, height: 46) {
+            Hairline()
+            Spacer(height: 10)
+            Row(width: .fill, gap: 9, height: 35) {
+                if (!sheet.warning.empty()) {
+                    Column(grow: 1, cross: .start) {
+                        Tooltip(text: sheet.warning) {
+                            Label(value: sheet.warning, color: tone(dark, 0xFF9C7E, 0xBB4127), size: 12.5)
+                        }
+                    }
+                } else if (sheet.entry.id.empty()) {
+                    Action(height: 32, pad_x: 4, gap: 8, run: { auto next = sheet; next.pin = !next.pin; change(next); }) {
+                        node {
+                            layout(width: 17, height: 17)
+                            stack(h: .center, v: .center)
+                            paint(color: sheet.pin ? fc::rgb(0x4087FF) : clear(), radius: 5)
+                            border(width: 1, radius: 5, color: sheet.pin ? clear() : sub(dark))
+                            if (sheet.pin) { Icon(glyph: fc::Glyph::check, size: 13, color: fc::rgb(0xFFFFFF)) }
+                        }
+                        Label(value: sheet.pin && sheet.base.occupied[fc::favorite_limit - 1] ?
+                              fc::tr(lang, "home.route.replacePin") : fc::tr(lang, "home.route.onHome"), size: 13)
+                    }
+                } else {
+                    Action(height: 32, pad_x: 7, run: {
+                        auto next = sheet;
+                        if (!route_owner.empty()) {
+                            next.warning = fc::tf(lang, "home.route.inUse", route_owner);
+                            change(next);
+                            return;
+                        }
+                        if (!sheet.confirm) { next.confirm = true; change(next); }
+                        else {
+                            if (!fc::home_proxy().allow_change(feedback)) return;
+                            const auto saved = fc::remove_group(sheet.base, sheet.entry.id);
+                            edit(saved);
+                            if (saved.saved && std::none_of(saved.custom.begin(), saved.custom.end(),
+                                    [&](const auto& g) { return g.id == sheet.entry.id; }))
+                                change(sheet.from_list ? fc::GroupSheet::list() : fc::GroupSheet{});
+                            else { next.warning = fc::tr(lang, "home.route.cannotRemove"); change(next); }
+                        }
+                    }) {
+                        Label(value: sheet.confirm ? fc::tr(lang, "home.route.confirm") : fc::tr(lang, "home.route.delete"), color: tone(dark, 0xFF937C, 0xC04831), size: 13)
+                    }
+                }
+                Spacer()
+                Action(width: 74, height: 34, normal: tone(dark, 0x273348, 0xEDF2F9), run: { change(fc::GroupSheet{}); }) {
+                    Label(value: fc::tr(lang, "home.cancel"), size: 13)
+                }
+                Action(width: 112, height: 34, normal: fc::rgb(0x3578EF),
+                       hover: fc::rgb(0x478AFF), press: fc::rgb(0x2867CB), run: {
+                    auto next = sheet;
+                    next.warning = sheet.problem();
+                    if (!next.warning.empty()) { change(next); return; }
+                    if (!fc::home_proxy().allow_change(feedback)) return;
+                    fc::WireBoard::remember(next.graph, frame);
+                    const auto saved = next.save();
+                    edit(saved);
+                    if (next.applied(saved)) change(fc::GroupSheet{});
+                    else {
+                        next.warning = saved.saved ? fc::tr(lang, "home.route.cannotSave") : fc::tr(lang, "home.route.io");
+                        change(next);
+                    }
+                }) {
+                    Label(value: fc::tr(lang, "home.route.apply"), size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+                }
+            }
+        }
+    }
+}

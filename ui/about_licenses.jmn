@@ -1,0 +1,133 @@
+import "std"
+import "base.jmn"
+import "config_dialog.jmn"
+import cpp "licenses.h"
+import cpp "i18n.h"
+import cpp "title_feedback.h"
+
+@View LicenseReader {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context motion: Bool = true
+    @Context font_scale: Float = 1
+    @Context dark: Bool = true
+    let index: Int
+    let body: String
+    @State shown: Bool = false
+    @State copied: Int = 0
+    @State clicks: Int = 0
+    node {
+        layout(width: 0, height: .fill, grow: 1)
+        linear(axis: .vertical, cross: .stretch, gap: 10)
+        timer(enabled: motion && !shown, delay_ms: 0, on_timeout: { shown = true; })
+        layer(opacity: !motion || shown ? 1.f : 0.f)
+        transform(translate_x: !motion || shown ? 0.f : 7.f)
+        transition(enabled: motion, opacity: TweenSpec::ease_out(.16), translate_x: TweenSpec::ease_out(.16))
+        Row(width: .fill, height: 32, gap: 10) {
+            Label(value: fc::licenses[index].component, weight: 600, size: 15)
+            Label(value: fc::licenses[index].type, size: 12.5, color: sub(dark))
+            Spacer()
+            if (!body.empty()) {
+                Action(height: 30, pad_x: 10, gap: 6, normal: tone(dark, 0x22385B, 0xE6F0FF),
+                       run: {
+                           copied = window.set_clipboard_text(body) ? 1 : -1;
+                           feedback.copied(copied == 1);
+                           clicks = clicks + 1;
+                       }) {
+                    node {
+                        timer(enabled: copied != 0, restart: clicks, delay_ms: 1500, on_timeout: { copied = 0; })
+                        Icon(glyph: copied == 1 ? fc::Glyph::check : copied == -1 ? fc::Glyph::close : fc::Glyph::copy,
+                             size: 15, color: copied == 1 ? green(dark) : blue(dark))
+                    }
+                    Label(value: fc::tr(lang, copied == 1 ? "licenses.copied" : copied == -1 ? "licenses.copyFailed" : "licenses.copy"),
+                          size: 12.5, weight: 500, color: copied == 1 ? green(dark) : blue(dark))
+                }
+            }
+        }
+        node {
+            layout(width: .fill, height: 0, grow: 1, pad: 4)
+            stack(h: .stretch, v: .stretch)
+            paint(color: tone(dark, 0x111927, 0xF5F8FD), radius: 9)
+            border(color: line_color(dark), width: 1, radius: 9)
+            ScrollView(height: .fill, chain: false, show_bars: true, elastic: motion) {
+                node {
+                    layout(width: .fill, pad_left: 11, pad_right: 21, pad_y: 10)
+                    text(content: body.empty() ? fc::tr(lang, "licenses.missing") : body,
+                         wrap: .word, size: 14 * font_scale, color: ink(dark))
+                }
+            }
+        }
+    }
+}
+
+@View LicenseDialog {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    @State selected: Int = 0
+    @State closing: Bool = false
+    @Event retired: () -> Void
+    ConfigDialog(max_width: 954, pad: 20, gap: 12, closing: closing, retired: { retired(); }) {
+        header {
+            Row(width: .fill, height: 30) {
+                SectionTitle(title: fc::tr(lang, "licenses.title"), glyph: fc::Glyph::file)
+                Spacer()
+                Action(width: 30, height: 30, run: { closing = true; }) {
+                    Icon(glyph: fc::Glyph::close, size: 17)
+                }
+            }
+        }
+        Row(width: .fill, height: std::clamp(window.height() - 174.f, 286.f, 562.f), gap: 16) {
+            ScrollView(width: 170, height: .fill, chain: false, show_bars: true, elastic: motion) {
+                Column(width: .fill, gap: 3, cross: .stretch) {
+                    for (i in option_indices(fc::license_count)) key(i) {
+                        Action(width: 158, height: 36, start: true, pad_x: 12,
+                               normal: selected == i ? tone(dark, 0x233B61, 0xE6F0FF) : clear(),
+                               run: { selected = i; }) {
+                            Label(value: fc::licenses[i].component, weight: selected == i ? 600 : 400, size: 13.5,
+                                  color: selected == i ? blue(dark) : ink(dark))
+                        }
+                    }
+                }
+            }
+            // Mount each document with its own text selection and scroll position.
+            for (index in std::array{selected}) key(index) {
+                LicenseReader(index: index, body: fc::license_text(index))
+            }
+        }
+        footer {
+            Row(width: .fill, height: 22, gap: 7) {
+                Icon(glyph: fc::Glyph::info, size: 14)
+                Label(value: fc::licenses[selected].resource == 105 ? fc::tr(lang, "licenses.mihomo") :
+                             fc::licenses[selected].resource == 104 ? fc::tr(lang, "licenses.flags") :
+                             fc::licenses[selected].resource == 117 ? fc::tr(lang, "licenses.libyaml") :
+                             fc::tf(lang, "licenses.sdk", JMN_RUNTIME_VERSION), size: 12.5, color: sub(dark))
+            }
+        }
+    }
+}
+
+@View LicenseCard {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @State opened: Bool = false
+    @State form_id: Int = 0
+    Pane(width: .fill, height: tight(window) ? 78 : 90, grow: 0) {
+        Row(width: .fill, height: .fill, gap: 12) {
+            Column(width: 0, grow: 1, cross: .start, gap: 7) {
+                SectionTitle(title: fc::tr(lang, "licenses.title"), glyph: fc::Glyph::file)
+                Label(value: fc::tr(lang, "licenses.summary"), size: 12.5, color: sub(dark))
+            }
+            Action(height: 34, gap: 6, pad_x: 12, normal: tone(dark, 0x253B60, 0xE7F0FF),
+                   hover: tone(dark, 0x314D79, 0xD9E9FF), run: { form_id = form_id + 1; opened = true; }) {
+                Label(value: fc::tf(lang, "licenses.open", fc::license_count), size: 13.5, weight: 500, color: blue(dark))
+                Icon(glyph: fc::Glyph::right, size: 14, color: blue(dark))
+            }
+        }
+        if (opened) {
+            for (ticket in std::array{form_id}) key(ticket) {
+                LicenseDialog(retired: { opened = false; })
+            }
+        }
+    }
+}

@@ -1,0 +1,243 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "config_dialog.jmn"
+import "chain.jmn"
+import "network_visuals.jmn"
+import "config_header.jmn"
+import cpp "config_demo.h"
+
+func group_options(profile: fc::mihomo::Profile, draft: fc::mihomo::Group) -> List<String> {
+    std::vector<std::string> ids;
+    const auto add = [&](const std::string& id) {
+        if (id != draft.id && std::ranges::find(draft.members, id) == draft.members.end()) ids.push_back(id);
+    };
+    for (const auto& route : profile.routes) if (route.id.starts_with("route:")) add(route.id);
+    for (const auto& node : profile.nodes) add(node.id);
+    for (const auto& group : profile.groups) add(group.id);
+    add("@direct");
+    add("@reject");
+    return ids;
+}
+
+func group_member_icon(profile: fc::mihomo::Profile, id: String) -> fc::Glyph {
+    if (id.starts_with("route:")) return fc::Glyph::connections;
+    if (id == "@direct" || id == "@reject") return fc::Glyph::shield;
+    for (const auto& n : profile.nodes) if (n.id == id) return fc::Glyph::server;
+    return fc::Glyph::bars;
+}
+
+@View GroupMemberName {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::mihomo::Profile
+    let id: String
+    Column(grow: 1, cross: .start, gap: 2) {
+        if (id.starts_with("route:")) {
+            Tooltip(text: fc::target_label(lang, profile, id) + "  ·  " + fc::route_path(profile, id, false, lang)) {
+                Column(cross: .start, gap: 2) {
+                    Label(value: fc::target_label(lang, profile, id), size: 13, weight: 500, color: green(dark))
+                    Label(value: fc::route_path(profile, id, true, lang), size: 11.5, color: sub(dark))
+                }
+            }
+        } else {
+            Label(value: fc::target_label(lang, profile, id), size: 13)
+        }
+    }
+}
+
+@View GroupMemberList {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::mihomo::Profile
+    let draft: fc::mihomo::Group
+    let ids: List<String>
+    let chosen: Bool
+    @Event revise: (fc::mihomo::Group) -> Void
+    Column(grow: 1, gap: 6) {
+        Label(value: fc::tf(lang, !chosen ? "config.group.available" : draft.follow_home ? "config.group.fixed" : "config.group.chosen", ids.size()),
+              size: 13, weight: 600)
+        node {
+            layout(width: .fill, height: std::clamp(window.height() - 452.f, 144.f, 252.f), pad: 5)
+            linear(axis: .vertical, cross: .stretch)
+            paint(color: tone(dark, 0x151C29, 0xF5F8FD), radius: 9)
+            border(width: 1, color: line_color(dark), radius: 9)
+            if (ids.empty()) {
+                Column(grow: 1, cross: .center, main: .center) {
+                    Label(value: !chosen ? fc::tr(lang, "config.group.all_selected") : draft.follow_home ? fc::tr(lang, "config.group.follow_empty") : fc::tr(lang, "config.group.empty"),
+                          color: sub(dark), size: 13)
+                }
+            } else {
+                ScrollView(height: 0, grow: 1, show_bars: true, chain: false) {
+                    node {
+                        layout(width: .fill, pad_right: 9)
+                        linear(axis: .vertical, cross: .stretch)
+                        for (i in config_indices(int(ids.size()))) key(ids[i]) {
+                            if (chosen) {
+                                Row(width: .fill, height: ids[i].starts_with("route:") ? 48 : 36, gap: 2) {
+                                    Column(width: 23, cross: .center) {
+                                        Label(value: std::to_string(i + 1), color: sub(dark), size: 12)
+                                    }
+                                    if (ids[i].starts_with("route:")) {
+                                        Icon(glyph: fc::Glyph::connections, size: 15, color: green(dark))
+                                    }
+                                    GroupMemberName(profile: profile, id: ids[i])
+                                    StepAction(title: fc::tr(lang, "config.action.move_up"), glyph: fc::Glyph::up, enabled: i > 0, run: {
+                                        auto next = draft; std::swap(next.members[i], next.members[i - 1]); revise(next);
+                                    })
+                                    StepAction(title: fc::tr(lang, "config.action.move_down"), glyph: fc::Glyph::down, enabled: i + 1 < int(ids.size()), run: {
+                                        auto next = draft; std::swap(next.members[i], next.members[i + 1]); revise(next);
+                                    })
+                                    StepAction(title: fc::tr(lang, "config.group.remove"), glyph: fc::Glyph::close, enabled: true, run: {
+                                        auto next = draft; next.members.erase(next.members.begin() + i); revise(next);
+                                    })
+                                }
+                            } else {
+                                Action(width: .fill, height: ids[i].starts_with("route:") ? 48 : 36, start: true, pad_x: 8, run: {
+                                    auto next = draft; next.members.push_back(ids[i]); revise(next);
+                                }) {
+                                    Icon(glyph: group_member_icon(profile, ids[i]), size: 15,
+                                         color: ids[i].starts_with("route:") ? green(dark) : blue(dark))
+                                    GroupMemberName(profile: profile, id: ids[i])
+                                    Label(value: "＋", size: 16, weight: 600, color: blue(dark))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View GroupFields {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::mihomo::Profile
+    let draft: fc::mihomo::Group
+    @Event revise: (fc::mihomo::Group) -> Void
+    @State editing_name: Bool = false
+    Column(width: .fill, gap: 9) {
+        Row(width: .fill, gap: 14) {
+            Column(grow: 1, gap: 6) {
+                Row(height: 20) {
+                    Label(value: fc::tr(lang, "config.group.name"), size: 13, weight: 600)
+                }
+                TextField(value: editing_name ? draft.name : fc::sample_label(lang, draft.id, draft.name),
+                          max_length: 20, placeholder: fc::tr(lang, "config.group.example"), autofocus: true, select_on_focus: true,
+                          on_change: { (v) => editing_name = true; auto next = draft; next.name = v; revise(next); })
+            }
+            Column(width: 190, gap: 6) {
+                Row(height: 20, gap: 4) {
+                    Label(value: fc::tr(lang, "config.group.strategy"), size: 13, weight: 600)
+                    HelpTip(topic: "group_type")
+                }
+                ConfigSelect(choices: fc::group_strategies(lang), selected: draft.type,
+                       pick: { (id) =>
+                           auto next = draft;
+                           next.type = id;
+                           if (next.type != "select") next.follow_home = false;
+                           if (next.type != "select" && next.interval == 0) {
+                               next.interval = 300;
+                               next.url = fc::default_probe_url;
+                           }
+                           revise(next);
+                       })
+            }
+        }
+        if (draft.type == "select") {
+            Action(width: .fill, height: 58, pad_x: 12, gap: 10, start: true,
+                   normal: draft.follow_home ? tone(dark, 0x203957, 0xEAF3FF) : tone(dark, 0x1E293B, 0xF5F8FD),
+                   run: { auto next = draft; next.follow_home = !next.follow_home; revise(next); }) {
+                Icon(glyph: fc::Glyph::home, size: 18, color: draft.follow_home ? blue(dark) : sub(dark))
+                Column(grow: 1, cross: .start, gap: 4) {
+                    Row(width: .fill, gap: 4) {
+                        Label(value: fc::tr(lang, "config.group.follow"), size: 13.5, weight: 600)
+                        HelpTip(topic: "follow")
+                        if (draft.follow_home) {
+                            Column(grow: 1, cross: .start) {
+                                Tooltip(text: fc::route_path(profile, profile.home_target, false, lang)) {
+                                    Label(value: fc::target_label(lang, profile, profile.home_target), size: 13, color: blue(dark))
+                                }
+                            }
+                        }
+                    }
+                    Label(value: draft.follow_home ? fc::tr(lang, "config.group.follow_on") :
+                                 fc::tr(lang, "config.group.follow_off"), size: 12.5, color: sub(dark))
+                }
+                SwitchTrack(checked: draft.follow_home)
+            }
+        } else {
+            Label(value: draft.type == "url-test" ? fc::tr(lang, "config.group.test_help") :
+                         fc::tr(lang, "config.group.failover_help"), size: 12.5, color: sub(dark))
+            Row(width: .fill, gap: 14) {
+                Column(grow: 1, gap: 5) {
+                    Label(value: fc::tr(lang, "config.group.url"), size: 13, weight: 600)
+                    TextField(value: draft.url, placeholder: "https://…", select_on_focus: true,
+                              on_change: { (v) => auto next = draft; next.url = v; revise(next); })
+                }
+                Column(width: 140, gap: 5) {
+                    Label(value: fc::tr(lang, "config.group.interval"), size: 13, weight: 600)
+                    Select(items: std::vector<std::string>{"60", "120", "300", "600", "900"}, value: std::to_string(draft.interval),
+                           on_change: { (v) => auto next = draft; next.interval = std::stoi(v); revise(next); })
+                }
+            }
+        }
+    }
+}
+
+@View ConfigGroupEdit {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::mihomo::Profile
+    let draft: fc::mihomo::Group
+    @Event revise: (fc::mihomo::Group) -> Void
+    @Event change: (fc::mihomo::Profile) -> Void
+    @Event close: () -> Void
+    @State warning: String = ""
+    @State confirming: Bool = false
+    @State closing: Bool = false
+    ConfigDialog(max_width: 630, pad: 20, gap: 13, closing: closing, retired: { close(); }) {
+        header {
+            SectionTitle(title: draft.id.empty() ? fc::tr(lang, "config.group.new") : fc::tr(lang, "config.group.edit"), glyph: fc::Glyph::bars)
+        }
+        GroupFields(profile: profile, draft: draft, revise: { (next) => confirming = false; warning = ""; revise(next); })
+        Row(width: .fill, gap: 14) {
+            GroupMemberList(profile: profile, draft: draft, ids: group_options(profile, draft), chosen: false,
+                            revise: { (next) => confirming = false; warning = ""; revise(next); })
+            GroupMemberList(profile: profile, draft: draft, ids: draft.members, chosen: true,
+                            revise: { (next) => confirming = false; warning = ""; revise(next); })
+        }
+        footer {
+            if (!warning.empty()) {
+                Label(value: warning, size: 13, color: tone(dark, 0xFF997E, 0xBB4625))
+                Spacer(height: 10)
+            }
+            Row(width: .fill, height: 35, gap: 10) {
+                if (!draft.id.empty()) {
+                    Action(height: 35, pad_x: 10, run: {
+                        if (!confirming) { confirming = true; return; }
+                        auto next = profile;
+                        warning = fc::mihomo::remove_group(next, draft.id);
+                        confirming = false;
+                        if (warning.empty()) { closing = true; change(next); }
+                    }) {
+                        Label(value: confirming ? fc::tr(lang, "config.action.confirm_delete") : fc::tr(lang, "config.action.delete"), color: tone(dark, 0xFF917D, 0xC34034), size: 13)
+                    }
+                }
+                Spacer()
+                Action(width: 74, height: 35, normal: tone(dark, 0x273348, 0xEDF2F9), run: { closing = true; }) {
+                    Label(value: fc::tr(lang, "config.action.cancel"), size: 13.5)
+                }
+                Action(width: 88, height: 35, normal: fc::rgb(0x3578EF), hover: fc::rgb(0x478AFF), run: {
+                    auto next = profile;
+                    warning = fc::mihomo::save_group(next, draft);
+                    confirming = false;
+                    if (warning.empty()) { closing = true; change(next); }
+                }) {
+                    Label(value: draft.id.empty() ? fc::tr(lang, "config.action.create") : fc::tr(lang, "config.action.save"), size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+                }
+            }
+        }
+    }
+}

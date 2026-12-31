@@ -1,0 +1,104 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "config_dialog.jmn"
+import "network_visuals.jmn"
+import cpp "preferences.h"
+import cpp "tray.h"
+
+@View LanNoticeOption {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let joining: Bool
+    let enabled: Bool
+    @Event toggle: () -> Void
+    @Event preview: () -> Void
+    node {
+        layout(width: .fill, height: 72, pad_x: 13)
+        linear(axis: .horizontal, gap: 13, cross: .center)
+        paint(color: tone(dark, 0x1E293B, 0xF4F7FD), radius: 10)
+        Action(width: 0, grow: 1, height: 54, start: true, gap: 12, run: { toggle(); }) {
+            node {
+                layout(width: 32, height: 32)
+                stack(h: .center, v: .center)
+                paint(color: !enabled ? line_color(dark) : joining ? tone(dark, 0x203E3E, 0xDCF5EF) :
+                             tone(dark, 0x263E62, 0xE1EBFF), radius: 9)
+                transition(enabled: motion, background_color: TweenSpec::linear(.14))
+                Icon(glyph: joining ? fc::Glyph::down : fc::Glyph::up, size: 18,
+                     color: !enabled ? sub(dark) : joining ? green(dark) : blue(dark))
+            }
+            Column(width: 0, grow: 1, cross: .start, gap: 4) {
+                Label(value: joining ? fc::tr(lang, "settings.lan.connect") : fc::tr(lang, "settings.lan.disconnect"), weight: 600)
+                Label(value: joining ? fc::tr(lang, "settings.lan.connectHint") : fc::tr(lang, "settings.lan.disconnectHint"),
+                      size: 12.5, color: sub(dark))
+            }
+        }
+        Action(width: 73, height: 31, gap: 5, normal: tone(dark, 0x293E60, 0xE2EDFF), run: { preview(); }) {
+            Icon(glyph: fc::Glyph::play, color: blue(dark), size: 14)
+            Label(value: fc::tr(lang, "settings.lan.preview"), color: blue(dark), size: 13, weight: 500)
+        }
+        Action(width: 38, height: 36, run: { toggle(); }) { SwitchTrack(checked: enabled) }
+    }
+}
+
+@View LanNoticeSettings {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context theme: UITheme = UITheme::light()
+    let prefs: fc::Preferences
+    @Event change: (fc::Preferences) -> Void
+    @Event retired: () -> Void
+    @State closing: Bool = false
+    @State status: String = fc::lan_notice_status()
+    @State tick: Int = 0
+    @State result: String = ""
+    @State attempt: Int = 0
+
+    ConfigDialog(max_width: 544, gap: 13, closing: closing, retired: { retired(); }) {
+        header {
+            Row(width: .fill, height: 28) {
+                SectionTitle(title: fc::tr(lang, "settings.lan"), glyph: fc::Glyph::connections)
+                Spacer()
+                Label(value: fc::tr(lang, "settings.lan.windows"), size: 12.5, color: sub(dark))
+            }
+        }
+        Row(width: .fill, gap: 7) {
+            node {
+                timer(restart: tick, delay_ms: 1000, on_timeout: { tick = tick + 1; status = fc::lan_notice_status(lang); })
+                Icon(glyph: fc::Glyph::info, size: 16, color: blue(dark))
+            }
+            Label(value: status, size: 13, color: sub(dark))
+        }
+        for (joining in std::array{true, false}) key(int(joining)) {
+            LanNoticeOption(joining: joining, enabled: joining ? prefs.lan_join_notice : prefs.lan_leave_notice,
+                            toggle: {
+                                change(joining ? fc::set_lan_join_notice(prefs, !prefs.lan_join_notice) :
+                                                 fc::set_lan_leave_notice(prefs, !prefs.lan_leave_notice));
+                                status = fc::lan_notice_status(lang);
+                                result = "";
+                            }, preview: {
+                                result = fc::test_lan_notice(joining) ? fc::tr(lang, "settings.lan.sent") : fc::tr(lang, "settings.lan.error");
+                                attempt = attempt + 1;
+                            })
+        }
+        node {
+            layout(width: .fill)
+            text(content: fc::tr(lang, "settings.lan.scope"), wrap: .word, size: 12.5 * (theme.font.body / 14.f), color: sub(dark))
+        }
+        footer {
+            Row(width: .fill, height: 35, gap: 10) {
+                node {
+                    timer(enabled: !result.empty(), restart: attempt, delay_ms: 3200, on_timeout: { result = ""; })
+                    Label(value: !prefs.saved ? fc::tr(lang, "settings.lan.unsaved") :
+                                 !result.empty() ? result : fc::tr(lang, "settings.lan.instant"),
+                          color: prefs.saved ? sub(dark) : tone(dark, 0xFF997E, 0xBB4625), size: 12.5)
+                }
+                Spacer()
+                Action(width: 88, height: 35, normal: fc::rgb(0x3578EF), hover: fc::rgb(0x478AFF), run: { closing = true; }) {
+                    Label(value: fc::tr(lang, "settings.done"), size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+                }
+            }
+        }
+    }
+}

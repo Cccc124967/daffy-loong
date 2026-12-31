@@ -1,0 +1,83 @@
+import "std"
+import "base.jmn"
+import cpp "conflict_view.h"
+
+func conflict_finding_ink(dark: Bool, level: Int) -> Color {
+    if (level == 2) return tone(dark, 0xFF9B95, 0xBD3935);
+    if (level == 1) return tone(dark, 0xFFCC75, 0x955A0E);
+    return blue(dark);
+}
+
+@View ConflictReport {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let report: fc::ConflictReport
+    @State visible: Int = 6
+
+    Column(width: .fill, gap: 10, cross: .stretch) {
+        node {
+            layout(width: .fill, pad_x: 14, pad_y: 12)
+            linear(axis: .vertical, gap: 8, cross: .stretch)
+            paint(color: tone(dark, 0x1E293B, 0xF4F7FD), radius: 10)
+            Row(width: .fill, gap: 8) {
+                Label(value: report.heading(lang), size: 15, weight: 600)
+                Spacer()
+                Label(value: report.decision_label(lang), size: 13.5, weight: 600,
+                      color: report.stale || report.kind == fc::ConflictReport::Kind::history ? sub(dark) :
+                             report.level() == 0 ? green(dark) : conflict_finding_ink(dark, report.level()))
+            }
+            node {
+                layout(width: .fill)
+                text(content: report.scope(lang), wrap: .word, size: 13 * font_scale, color: sub(dark))
+            }
+            if (!report.suggestions(lang).empty()) {
+                Hairline()
+                node {
+                    layout(width: .fill)
+                    text(content: report.suggestions(lang), wrap: .word, size: 13 * font_scale, weight: 600, color: ink(dark))
+                }
+                node {
+                    layout(width: .fill)
+                    text(content: fc::tr(lang, "conflictReport.ports"), wrap: .word, size: 12.5 * font_scale, color: sub(dark))
+                }
+            }
+        }
+        if (!report.rows.empty()) {
+            Label(value: fc::tf(lang, "conflictReport.findings", report.rows.size()), size: 13, color: sub(dark), weight: 500)
+            for (i in option_indices(std::min(int(visible), int(report.rows.size())))) key(report.rows[i].index) {
+                if (i > 0) { Hairline() }
+                Row(width: .fill, gap: 8, cross: .start) {
+                    Column(width: 68, cross: .start) {
+                        Label(value: fc::tr(lang, report.rows[i].level == 2 ? "conflictReport.blocked" :
+                                            report.rows[i].level == 1 ? "conflictReport.warning" : "conflictReport.notice"),
+                              size: 12.5, weight: 600, color: conflict_finding_ink(dark, report.rows[i].level))
+                    }
+                    Column(width: 0, grow: 1, gap: 5, cross: .stretch) {
+                        node {
+                            layout(width: .fill)
+                            text(content: report.rows[i].title(lang), wrap: .word, size: 13.5 * font_scale,
+                                 weight: 600, color: ink(dark))
+                        }
+                        if (!report.rows[i].evidence(lang).empty()) {
+                            node {
+                                layout(width: .fill)
+                                text(content: report.rows[i].evidence(lang), wrap: .word, size: 12.5 * font_scale, color: ink(dark))
+                            }
+                        }
+                        node {
+                            layout(width: .fill)
+                            text(content: report.rows[i].help(lang), wrap: .word, size: 12.5 * font_scale, color: sub(dark))
+                        }
+                    }
+                }
+            }
+            if (int(report.rows.size()) > visible) {
+                Action(width: .fill, height: 32, normal: tone(dark, 0x253B60, 0xE7F0FF), run: { visible = visible + 6; }) {
+                    Label(value: fc::tf(lang, "conflictReport.more", int(report.rows.size()) - visible),
+                          size: 13, color: blue(dark), weight: 500)
+                }
+            }
+        }
+    }
+}

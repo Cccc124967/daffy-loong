@@ -1,0 +1,11 @@
+{
+  "sync.update": "Update config",
+  "sync.busy": "Updating…",
+  "sync.tip": "This YAML file changed on disk. Load the latest version and validate it before applying it to the running core.",
+  "sync.invalid": "Could not load the new YAML. Current config kept.",
+  "sync.draft": "Save or discard this draft first",
+  "sync.changed_again": "File changed again. Try again.",
+  "sync.loaded": "Config loaded. Core stopped.",
+  "sync.applied": "New config applied",
+  "sync.save": "Apply & save"
+}

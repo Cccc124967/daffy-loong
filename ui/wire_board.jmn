@@ -1,0 +1,332 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import "wire_catalog.jmn"
+import "wire_pool.jmn"
+import cpp "wire_board.h"
+import cpp "chain_edit.h"
+
+@View WireLights {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let lines: List<fc::WireSegment>
+    @State tick: Int = 0
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .start)
+        hit_test(policy: .none)
+        timer(enabled: motion, restart: tick, delay_ms: 16, on_timeout: { tick = (tick + 1) % 1000000; })
+        for (spark in fc::wire_lights(lines, tick)) key(spark.key) {
+            node {
+                layout(width: 28, height: 28)
+                transform(translate_x: spark.x - 14, translate_y: spark.y - 14,
+                          rotation_deg: spark.angle, pivot_x: 0.5, pivot_y: 0.5)
+                image(source: fc::WireArt::star(dark), fit: .fill, tint: fc::rgb(0xFFFFFF, spark.opacity))
+            }
+        }
+    }
+}
+
+@View WireLines {
+    @Context daffy_background: Bool = false
+    @Context dark: Bool = true
+    let lines: List<fc::WireSegment>
+    let live: Bool
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .start)
+        hit_test(policy: .none)
+        for (line in lines) key(line.key) {
+            node {
+                layout(width: line.box().w, height: line.box().h)
+                transform(translate_x: line.x + line.box().x, translate_y: line.y + line.box().y)
+                layer(opacity: line.dim ? 0.49f * line.opacity : 1.f)
+                image(source: line.image(live, dark), fit: .fill)
+            }
+        }
+        if (live && !daffy_background) { WireLights(lines: lines) }
+    }
+}
+@View WireBlock {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let item: fc::WireNode
+    let graph: fc::WireGraph
+    let hot: Bool
+    let active: Bool
+    let active_in: Bool
+    let active_out: Bool
+    let tint: Color
+    node {
+        layout(width: item.width, height: item.height)
+        transform(translate_x: item.left(), translate_y: item.top())
+        stack(h: .stretch, v: .stretch)
+        // Paint the frame first so it never bisects the two sockets.
+        node {
+            layout(width: .fill, height: .fill)
+            paint(color: item.id == fc::WireGraph::start ? tone(dark, 0x20385F, 0xE8F1FF) :
+                         item.id == fc::WireGraph::finish ? tone(dark, 0x143939, 0xE2F8F1) : panel_bg(dark), radius: 11)
+            border(width: hot || active ? 1.5 : 1, radius: 11, color: hot || active ? tint :
+                         item.id < 0 ? fc::rgb(item.id == fc::WireGraph::start ? 0x589AFF : 0x26BE9B, 0.46f) :
+                         tone(dark, 0x354864, 0xCCD9ED))
+            shadow(blur: 7, offset_y: 2, radius: 11, color: fc::rgb(0x071D49, dark ? 0.26f : 0.08f))
+        }
+        if (item.id < 0) {
+            Column(width: .fill, height: .fill, main: .center, cross: .center, gap: 3) {
+                Icon(glyph: item.id == fc::WireGraph::start ? fc::Glyph::monitor : fc::Glyph::globe,
+                     size: 18, color: tint)
+                Label(value: item.id == fc::WireGraph::start ? fc::tr(lang, "home.wire.device") : fc::tr(lang, "home.wire.exit"), size: 12, color: tint, weight: 600)
+                if (item.id == fc::WireGraph::finish) {
+                    Row(width: 64, main: .center) {
+                        Label(value: wire_city(lang, graph.resolve(graph.prev(item.id))), size: 10.5, color: tint)
+                    }
+                }
+            }
+        } else {
+            Column(width: .fill, height: .fill, pad_x: 13, main: .center, gap: 4) {
+                Row(width: .fill, gap: 4) {
+                    Column(grow: 1) { Label(value: wire_city(lang, item.id), size: 13, weight: 600) }
+                    Icon(glyph: fc::Glyph::close, size: 13, color: sub(dark))
+                }
+                Row(width: .fill, gap: 5) {
+                    Label(value: fc::endpoints()[item.id].code, size: 11, weight: 600, color: tint)
+                    node { layout(width: 1, height: 10) paint(color: line_color(dark)) }
+                    Label(value: graph.role(item.id, lang), size: 11,
+                          color: graph.next(item.id) != fc::WireGraph::none ? tint : sub(dark))
+                }
+            }
+        }
+        node {
+            layout(width: .fill, height: .fill)
+            linear(axis: .horizontal, cross: .center)
+            if (item.id != fc::WireGraph::start) {
+                WirePort(left: true, linked: graph.prev(graph.input_node(item.id)) != fc::WireGraph::none,
+                         active: active_in, tint: tint)
+            }
+            Spacer()
+            if (item.id != fc::WireGraph::finish) {
+                WirePort(left: false, linked: graph.next(item.id) != fc::WireGraph::none, active: active_out, tint: tint)
+            }
+        }
+    }
+}
+
+@View WireStage {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let frame: fc::WireFrame
+    let graph: fc::WireGraph
+    let board: fc::WireBoard
+    @Event point: (NodePointerEvent) -> Void
+    @Event strategy: (Int) -> Void
+    @Event measure: (Int, Float) -> Void
+    node {
+        layout(width: frame.w, height: frame.h)
+        stack(h: .start, v: .start)
+        clip(enabled: true, radius: 12)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x101929, 0xF5F8FE)), radius: 12)
+        if (!daffy_background) {
+            node {
+                layout(width: .fill, height: .fill)
+                hit_test(policy: .none)
+                image(source: fc::WireArt::background(dark), fit: .fill)
+            }
+        }
+        border(width: 1, radius: 12, color: board.ghost() && board.inside(frame) ? blue(dark) : line_color(dark))
+        cursor(style: board.hot != fc::WireGraph::none || board.linking() ? .hand : .arrow)
+        hit_test(policy: .opaque)
+        pointer(on_event: { (ev) => point(ev); })
+        node {
+            layout(width: .fill, height: .fill)
+            stack(h: .start, v: .start)
+            hit_test(policy: .none)
+            if (graph.nodes.empty() && !board.ghost() && !board.linking()) {
+                Column(width: .fill, height: .fill, main: .center, cross: .center, gap: 9) {
+                    node {
+                        layout(width: 46, height: 46)
+                        stack(h: .center, v: .center)
+                        paint(color: tone(dark, 0x213657, 0xE3EEFF), radius: 14)
+                        Icon(glyph: fc::Glyph::connections, size: 24, color: blue(dark))
+                    }
+                    Label(value: fc::tr(lang, "home.wire.drop"), size: 15, weight: 600)
+                    Label(value: fc::tr(lang, "home.wire.dropExit"), color: sub(dark), size: 12)
+                }
+            }
+            WireLines(lines: fc::wire_segments(frame, graph, board), live: graph.complete() && !board.linking())
+            for (item in board.layout(frame, graph)) key(item.id) {
+                if (fc::WireGraph::is_pool(item.id)) {
+                    // Sample a single tween so the panel and wire endpoints
+                    // never animate on separate clocks. Stable keys allow reversal.
+                    node {
+                        layout(width: graph.pools.at(item.id).collapsed ? 1.f : 201.f, height: 1,
+                               on_resize: { (w,h) => measure(item.id, (w - 1.f) / 200.f); })
+                        transition(enabled: motion, width: TweenSpec::bezier(0.36, 0.2f, 0.78f, 0.28f, 1.f))
+                    }
+                    WirePool(item: item, graph: graph, board: board, pool: graph.pools.at(item.id),
+                             active: item.id == board.hot || item.id == board.held || item.id == board.target)
+                } else {
+                    WireBlock(item: item, graph: graph, hot: item.id == board.hot,
+                              active: item.id == board.held || item.id == board.armed || item.id == board.target,
+                              active_in: board.active_port(item.id, true), active_out: board.active_port(item.id, false),
+                              tint: item.id == fc::WireGraph::finish || graph.next(item.id) == fc::WireGraph::finish ?
+                                    green(dark) : blue(dark))
+                }
+            }
+            if (board.linking() && board.target == fc::WireGraph::none && board.inside(frame)) {
+                node {
+                    layout(width: 12, height: 12)
+                    transform(translate_x: board.cursor.x - 6, translate_y: board.cursor.y - 6)
+                    paint(color: panel_bg(dark), radius: 6)
+                    border(color: blue(dark), width: 2, radius: 6)
+                    shadow(color: fc::rgb(0x428AFF, 0.34f), blur: 6, radius: 6)
+                }
+            }
+        }
+        for (anchor in board.strategy_anchors(frame, graph)) key(anchor.id) {
+            WireStrategy(item: anchor, fastest: graph.pools.at(anchor.id).fastest,
+                         choose: { (value) => strategy(value); })
+        }
+    }
+}
+
+func wire_hint(lang: fc::Language, graph: fc::WireGraph, board: fc::WireBoard) -> String {
+    if (!board.message.empty()) return board.message;
+    if (board.ghost() || board.drag == fc::WireBoard::Drag::move) {
+        if (board.drag == fc::WireBoard::Drag::undock) return fc::tr(lang, "home.wire.undock");
+        if (board.target == fc::WireGraph::finish) return fc::tr(lang, "home.wire.setExitHint");
+        if (fc::WireGraph::is_pool(board.target)) return fc::tr(lang, "home.wire.addCandidateHint");
+        if (board.ghost()) return fc::tr(lang, "home.wire.place");
+    }
+    if (board.branch >= 0 && board.replugging()) return fc::tr(lang, "home.wire.rewireBranch");
+    if (board.replugging()) {
+        if (board.armed != fc::WireGraph::none)
+            return board.reverse ? fc::tr(lang, "home.wire.rightHint") : fc::tr(lang, "home.wire.leftHint");
+        return board.reverse ? fc::tr(lang, "home.wire.rightDrag") : fc::tr(lang, "home.wire.leftDrag");
+    }
+    if (board.linking()) return board.reverse ? fc::tr(lang, "home.wire.previousHop") :
+                                               fc::tr(lang, "home.wire.nextHop");
+    if (board.hot == fc::WireGraph::finish && graph.docked() >= 0)
+        return fc::tr(lang, "home.wire.exitHint");
+    if (graph.pools.contains(board.hot)) return fc::tr(lang, "home.wire.poolHint");
+    // An empty hint leaves room for the hovered endpoint and its latency.
+    if (graph.has(board.hot)) return "";
+    if (graph.complete()) return fc::tr(lang, "home.wire.connectedHint");
+    return fc::tr(lang, "home.wire.firstHint");
+}
+
+@View WireHint {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let message: String
+    let hot: Int
+    if (!message.empty()) {
+        Label(value: message, color: sub(dark), size: 12)
+    } else if (hot >= 0 && hot < int(fc::endpoints().size())) {
+        WireEndpointHint(item: fc::endpoints()[hot])
+    }
+}
+
+@View WireEndpointHint {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let item: fc::Endpoint
+    if (item.retired) {
+        Label(value: fc::endpoint_label(lang, item), color: sub(dark), size: 12)
+    } else {
+        Row(gap: 6) {
+            Label(value: fc::endpoint_label(lang, item) + "  ·  " + fc::subscription_label(lang, fc::subscriptions()[item.source]) +
+                         "  ·  " + item.protocol + "  ·", color: sub(dark), size: 12)
+            Label(value: fc::latency_text(item.delay), color: latency_color(dark, item.delay), size: 12)
+        }
+    }
+}
+
+@View WireStudio {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let frame: fc::WireFrame
+    let graph: fc::WireGraph
+    @State board: fc::WireBoard = fc::WireBoard{}
+    @Event change: (fc::WireGraph) -> Void
+    node {
+        layout(width: .fill, height: frame.work)
+        stack(h: .start, v: .start)
+        Row(width: .fill, height: .fill, gap: 18, cross: .stretch) {
+            Column(width: frame.w, height: .fill) {
+                Row(width: .fill, height: 30, gap: 10) {
+                    Label(value: fc::tr(lang, "home.wire.path"), size: 15, weight: 600)
+                    node {
+                        layout(height: 23, pad_x: 9)
+                        linear(axis: .horizontal, cross: .center, gap: 6)
+                        paint(color: graph.complete() && !board.replugging() ? tone(dark, 0x153B36, 0xDEF7EF) : tone(dark, 0x263349, 0xEEF3FA), radius: 12)
+                        node { layout(width: 6, height: 6) paint(color: board.replugging() ? blue(dark) : graph.complete() ? green(dark) : sub(dark), radius: 3) }
+                        Label(value: board.replugging() ? fc::tr(lang, "home.wire.rerouting") : graph.complete() ? fc::tf(lang, graph.nodes.size() == 1 ? "home.wire.single" : "home.wire.connected", graph.nodes.size()) : fc::tr(lang, "home.wire.pending"),
+                              color: board.replugging() ? blue(dark) : graph.complete() ? green(dark) : sub(dark), size: 11.5, weight: 500)
+                    }
+                    Spacer()
+                    Action(height: 28, pad_x: 6, run: {
+                        auto next = graph;
+                        if (next.complete()) next.nodes = next.path();
+                        next.positions.clear();
+                        board = fc::WireBoard{};
+                        change(next);
+                    }) { Label(value: fc::tr(lang, "home.wire.arrange"), size: 12.5, color: graph.nodes.empty() ? sub(dark) : blue(dark)) }
+                    Action(height: 28, pad_x: 4, run: {
+                        auto next = graph; next.clear_wires();
+                        board.release(); board.message.clear(); change(next);
+                    }) { Label(value: fc::tr(lang, "home.wire.clear"), size: 12.5, color: graph.edges.empty() ? sub(dark) : blue(dark)) }
+                }
+                Spacer(height: 12)
+                WireStage(frame: frame, graph: board.preview(graph), board: board, measure: { (id, amount) =>
+                    if (!graph.pools.contains(id)) return;
+                    auto ui = board;
+                    ui.folds[id] = std::clamp(amount, 0.f, 1.f);
+                    if (ui != board) board = ui;
+                }, strategy: { (value) =>
+                    auto ui = board;
+                    auto next = graph;
+                    if (value >= 0 && next.pools.contains(ui.policy)) next.pools.at(ui.policy).fastest = value == 0;
+                    ui.policy = fc::WireGraph::none;
+                    board = ui;
+                    if (next != graph) change(next);
+                }, point: { (ev) =>
+                    auto ui = board;
+                    auto next = graph;
+                    ui.pointer(next, frame, ev);
+                    if (ui != board) board = ui;
+                    if (next != graph) change(next);
+                })
+                Row(width: .fill, height: 34, gap: 7) {
+                    Icon(glyph: graph.complete() && !board.replugging() ? fc::Glyph::check : fc::Glyph::info,
+                         size: 15, color: graph.complete() && !board.replugging() ? green(dark) : sub(dark))
+                    WireHint(message: wire_hint(lang, graph, board), hot: board.hot)
+                }
+            }
+            WireCatalog(wide: frame.catalog, tall: frame.work, placed: graph.placed(), point: { (id, ev) =>
+                auto ui = board;
+                auto next = graph;
+                ui.catalog(next, frame, id, ev);
+                if (ui != board) board = ui;
+                if (next != graph) change(next);
+            })
+        }
+        if (board.ghost()) {
+            node {
+                layout(width: frame.card, height: 48)
+                transform(translate_x: board.cursor.x - frame.card / 2, translate_y: board.cursor.y + 18)
+                hit_test(policy: .none)
+                layer(opacity: board.target == fc::WireGraph::none ? 0.94f : 0.76f)
+                paint(color: panel_bg(dark), radius: 10)
+                shadow(color: fc::rgb(0x123C80, 0.20f), radius: 10, blur: 13, offset_y: 4)
+                border(color: blue(dark), width: 1.5, radius: 10)
+                linear(axis: .horizontal, main: .center, cross: .center, gap: 8)
+                Icon(glyph: board.target == fc::WireGraph::finish ? fc::Glyph::globe : fc::Glyph::connections,
+                     color: board.held < 0 ? violet(dark) : blue(dark), size: 17)
+                Label(value: board.target == fc::WireGraph::finish ? fc::tr(lang, "home.wire.setExit") : fc::WireGraph::is_pool(board.target) ?
+                             fc::tr(lang, "home.wire.addCandidate") : board.held < 0 ? board.ghost_name(lang) : wire_city(lang, board.held), weight: 600, size: 13)
+            }
+        }
+    }
+}

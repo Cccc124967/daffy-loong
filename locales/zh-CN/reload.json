@@ -1,0 +1,6 @@
+{
+  "maintenance.loginApproval": "请在系统设置的登录项中允许启动",
+  "maintenance.loginItems": "登录项",
+  "maintenance.loginCancel": "取消开机自启申请",
+  "maintenance.loginUnsupported": "开机自启需要 macOS 13 或更新版本"
+}

@@ -1,0 +1,37 @@
+import "std"
+import "base.jmn"
+
+@View FilterSearch {
+    let placeholder: String
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    @Context font_scale: Float = 1
+    let value: String
+    let wide: Float
+    @Event edit: (String) -> Void
+    @State focused: Bool = false
+    node {
+        layout(width: wide, height: 32)
+        stack(h: .end, v: .center)
+        clip(enabled: true, radius: 8)
+        paint(color: tone(dark, 0x111927, 0xF5F8FD), radius: 8)
+        border(width: 1, radius: 8, color: focused ? blue(dark) : tone(dark, 0x33425A, 0xD9E2F0))
+        transition(enabled: motion, border_color: TweenSpec::ease_out(.13))
+        node {
+            layout(width: .fill, height: 36)
+            transform(translate_y: -2)
+            TextField(value: value, placeholder: placeholder, clearable: true, size: 12.5f * font_scale,
+                      background_color: clear(), border_color: clear(), focus_color: clear(),
+                      text_color: ink(dark), placeholder_color: sub(dark),
+                      on_focus: { focused = true; }, on_blur: { focused = false; },
+                      on_change: { (v) => edit(v); })
+        }
+        if (value.empty()) {
+            node {
+                layout(margin_right: 10)
+                hit_test(policy: .none)
+                Icon(glyph: fc::Glyph::search, size: 16, color: focused ? blue(dark) : sub(dark))
+            }
+        }
+    }
+}

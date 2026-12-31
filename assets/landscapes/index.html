@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>昼夜风景集 · daffy-loong</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;background:#0b1221;color:#eef4ff;font:15px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif}
+body{width:min(94%,1480px);margin:0 auto;padding:36px 0}
+header,nav,h2,.filters,.formats,footer{display:flex;align-items:center;gap:14px}
+header,nav,footer{justify-content:space-between;flex-wrap:wrap}
+header{align-items:flex-end;padding-bottom:18px}
+h1{font-size:clamp(25px,2.2vw,34px);margin:2px 0 0;letter-spacing:.04em}
+.brand,small,b,footer{font:600 12px/1.5 Consolas,monospace;letter-spacing:.06em;color:#96b7df}
+.brand{display:flex;align-items:center;gap:8px;letter-spacing:.15em}
+.brand svg{color:#81caff;width:22px;height:22px}
+p{color:#aebdd6;font-size:14px;margin:0 0 3px}
+nav{position:sticky;top:0;z-index:2;background:#0b1221f5;padding:12px 0;border-block:1px solid #23314a;backdrop-filter:blur(12px)}
+.filters,.formats{gap:5px;flex-wrap:wrap}
+button{cursor:pointer;border:0;padding:7px 14px;border-radius:7px;color:#b0c2de;background:transparent;font:inherit;font-size:14px}
+button:hover{background:#172842;color:white}
+.filters [aria-pressed=true]{background:#264872;color:#f4f9ff}
+.formats{border-radius:9px;padding:3px;background:#060d19;gap:0}
+.formats button{padding:5px 12px;font-size:13px}
+.formats [aria-pressed=true]{background:#26344d;color:#fff}
+small{margin-left:5px;font-size:11px;color:inherit;opacity:.74}
+h2{font-size:16px;gap:11px;font-weight:600;margin:24px 0 10px}
+b{color:#89bafd}
+.landmark{font-size:14px;font-weight:400;color:#a4b6d0;padding-left:11px;border-left:1px solid #344760;line-height:1.1}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+a{color:inherit;text-decoration:none}
+.frame{display:block;border-radius:12px;overflow:hidden;position:relative;isolation:isolate;aspect-ratio:60/13;background:#102649;outline:1px solid #9ec5ff1f;outline-offset:-1px}
+.frame img{display:block;width:100%;height:100%;object-fit:cover}
+.frame:hover,.frame:focus-visible,button:focus-visible{outline:2px solid #93beff;outline-offset:2px}
+.card .frame{aspect-ratio:3}
+.frame canvas{display:none}
+.card canvas{display:block;position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+.card img{object-position:78.57143% center;mask-image:linear-gradient(to right,transparent 24%,#00000026 34%,#0008 45%,#000000d9 55%,black 65%)}
+.sample{color:white;display:none;position:absolute;top:50%;left:6%;transform:translateY(-50%);font-size:clamp(14px,1.7vw,25px);font-weight:600}
+.sample span{display:block;font-size:.63em;color:#c4ddff;letter-spacing:.04em;margin-bottom:6px}
+.card .sample{display:block}
+footer{margin-top:32px;border-top:1px solid #23314a;padding-top:18px;font-size:13px}
+footer a:hover{text-decoration:underline}
+@media(max-width:780px){
+ body{padding:20px 0}
+ .pair{grid-template-columns:1fr;gap:8px}
+ button{padding:6px 9px}
+ header{gap:5px}
+ nav{gap:8px}
+ .sample{font-size:4vw}
+ .frame{border-radius:8px}
+ h2{margin-top:20px}
+}
+@media(max-width:550px){
+ nav{position:static}
+ p{font-size:12px}
+ h2{font-size:15px}
+ .landmark{font-size:13px}
+}
+</style>
+<header id="top">
+  <div>
+    <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><circle cx="17" cy="6" r="3"/><path d="M1 20 9 6l5 9 3-4 6 9zM6 12l3 1.5 3-1.5"/></svg>daffy-loong</div>
+    <h1>昼夜风景集</h1>
+  </div>
+  <p>每组依次展示日景与夜景，点击图片查看 2400 × 520 原图。</p>
+</header>
+<nav aria-label="图库选项">
+  <div class="filters" role="group" aria-label="按洲筛选"></div>
+  <div class="formats" role="group" aria-label="预览比例">
+    <button aria-pressed="true">完整横幅</button>
+    <button aria-pressed="false">节点卡片 3∶1</button>
+  </div>
+</nav>
+<main></main>
+<footer><a href="prompts.md" target="_blank" rel="noopener">查看绘图提示词 ↗</a><a href="#top">回到顶部 ↑</a></footer>
+<script>
+const scenes = [
+  ["亚洲","JP","日本","富士山"],
+  ["亚洲","HK","中国香港","维多利亚港"],
+  ["亚洲","SG","新加坡","滨海湾"],
+  ["亚洲","TW","中国台北","台北 101"],
+  ["亚洲","KR","韩国","首尔南山塔"],
+  ["亚洲","CN","中国","长城"],
+  ["亚洲","MY","马来西亚","吉隆坡双子塔"],
+  ["亚洲","TH","泰国","曼谷郑王庙"],
+  ["亚洲","VN","越南","下龙湾"],
+  ["亚洲","IN","印度","泰姬陵"],
+  ["亚洲","AE","阿联酋","迪拜哈利法塔"],
+  ["欧洲","GB","英国","伦敦塔桥"],
+  ["欧洲","DE","德国","法兰克福美因河"],
+  ["欧洲","FR","法国","巴黎埃菲尔铁塔"],
+  ["欧洲","NL","荷兰","风车与郁金香"],
+  ["欧洲","CH","瑞士","马特洪峰"],
+  ["欧洲","IT","意大利","威尼斯大运河"],
+  ["欧洲","ES","西班牙","巴塞罗那圣家堂"],
+  ["欧洲","SE","瑞典","斯德哥尔摩老城"],
+  ["美洲","US","美国","洛杉矶格里菲斯天文台"],
+  ["美洲","CA","加拿大","温哥华加拿大广场"],
+  ["美洲","MX","墨西哥","奇琴伊察金字塔"],
+  ["美洲","BR","巴西","里约热内卢面包山"],
+  ["美洲","AR","阿根廷","菲茨罗伊峰"]
+]
+const main = document.querySelector('main')
+function select(button) {
+  for (const item of button.parentElement.children)
+    item.setAttribute('aria-pressed', String(item === button))
+}
+for (const [region, code, name, place] of scenes) {
+  const section = document.createElement('section')
+  section.dataset.region = region
+  section.innerHTML = `<h2><b>${code}</b>${name}<span class="landmark">${place}</span></h2><div class="pair"></div>`
+  for (const [mode, label] of [['day','白天'],['night','夜晚']]) {
+    const file = code + '/' + mode + '.png'
+    section.lastElementChild.insertAdjacentHTML('beforeend', `
+      <a class="frame" href="${file}" target="_blank" rel="noopener" title="${place} · ${label} ↗">
+        <canvas width="1" height="520" aria-hidden="true"></canvas>
+        <img width="2400" height="520" loading="lazy" src="${file}" alt="${name} · ${place} · ${label}">
+        <div class="sample" aria-hidden="true"><span>${code}　/　${label}</span>${name}</div>
+      </a>`)
+  }
+  // The node card in src/artwork.cpp stretches the first pixel column behind the text.
+  for (const img of section.querySelectorAll('img')) {
+    const sky = img.previousElementSibling.getContext('2d')
+    img.onload = () => sky.drawImage(img, 0, 0, 1, 520, 0, 0, 1, 520)
+  }
+  main.append(section)
+}
+for (const region of ['全部', ...new Set(scenes.map(x => x[0]))]) {
+  const button = document.createElement('button')
+  const all = region === '全部'
+  const n = scenes.filter(x => all || x[0] === region).length
+  button.innerHTML = region + '<small>' + n + '</small>'
+  button.setAttribute('aria-pressed', String(all))
+  button.onclick = () => {
+    select(button)
+    for (const row of main.children) row.hidden = !all && row.dataset.region !== region
+    window.scrollTo(0,0)
+  }
+  document.querySelector('.filters').append(button)
+}
+document.querySelectorAll('.formats button').forEach((button,i) => {
+  button.onclick = () => {
+    const visible = [...main.children].find(row => !row.hidden && row.getBoundingClientRect().bottom > 100)
+    const old = visible?.getBoundingClientRect().top
+    select(button)
+    main.classList.toggle('card', i === 1)
+    if (visible && window.scrollY) window.scrollBy(0, visible.getBoundingClientRect().top - old)
+  }
+})
+</script>
+</html>

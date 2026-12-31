@@ -1,0 +1,145 @@
+import "std"
+import "base.jmn"
+
+// Keep the same field styling and keyboard controls as the rest of the form.
+// The transient popover owns its exit animation, including on outside click.
+@View NodeSelectField {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    @Context theme: UITheme = UITheme::light()
+    let value: String
+    let opened: Bool
+    @Event expand: () -> Void
+    @Content children
+    @State hover: Bool = false
+    @State focused: Bool = false
+    @State ring: Bool = false
+    node {
+        layout(width: .fill, height: 36, pad_x: 10)
+        linear(axis: .horizontal, gap: 5, cross: .center)
+        paint(color: opened || focused || hover ? theme.palette.surface : theme.palette.surface_subtle, radius: theme.radii.md)
+        border(color: opened || focused ? theme.palette.primary : hover ? theme.palette.primary_hover : theme.palette.border,
+               width: focused || opened ? 1.5f : 1.f, radius: theme.radii.md)
+        shadow(color: ring ? theme.palette.focus_ring : clear(), radius: theme.radii.md,
+               blur: 0, offset_x: 0, offset_y: 0, spread: ring ? 3.f : 0.f)
+        transition(enabled: motion, background_color: TweenSpec::ease_out(.14), border_color: TweenSpec::ease_out(.14))
+        cursor(style: .hand)
+        hit_test(policy: .opaque)
+        focus(on_state: { (f, visible) => focused = f; ring = f && visible; })
+        input(on_state: { (inside, pressed) => hover = inside; }, on_click: { expand(); })
+        keyboard(on_key: { (ev) =>
+            const bool plain = ev.modifiers == PointerModifiers::None;
+            const bool alt_down = ev.modifiers == PointerModifiers::Alt && ev.key == Key::Down;
+            if (!alt_down && !(plain && (ev.key == Key::Space || ev.key == Key::Enter ||
+                ev.key == Key::NumpadEnter || ev.key == Key::Up || ev.key == Key::Down))) return false;
+            if (ev.pressed && !ev.repeated) expand();
+            return true;
+        })
+        node {
+            layout(grow: 1)
+            text(content: value, size: theme.font.body, color: theme.palette.text,
+                 wrap: .none, max_lines: 1, overflow: .ellipsis)
+        }
+        node {
+            layout(width: 14, height: 14)
+            transform(rotation_deg: opened ? -90.f : 90.f, pivot_x: .5, pivot_y: .5)
+            transition(enabled: motion, rotation_deg: TweenSpec::ease_out(.2))
+            Icon(glyph: fc::Glyph::right, size: 14, color: opened ? blue(dark) : sub(dark))
+        }
+        children()
+    }
+}
+
+@View NodeSelect {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let items: List<String>
+    let value: String
+    let max_visible: Int = 7
+    @Event on_change: (String) -> Void
+    @State opened: Bool = false
+    @State expanded: Bool = false
+    @State current: Int = 0
+    @State offset: Float = 0
+
+    NodeSelectField(value: value, opened: opened, expand: {
+        if (items.empty()) return;
+        const int n = int(items.size());
+        const int rows = std::min(n, max_visible);
+        const auto selected = std::ranges::find(items, value);
+        current = selected == items.end() ? 0 : int(selected - items.begin());
+        offset = 30.f * std::clamp(current - rows / 2, 0, n - rows);
+        expanded = !motion;
+        opened = true;
+    }) {
+        if (opened) {
+            node {
+                popover(attach: .parent, placement: .bottom_right, match_width: true, flip: true, kind: .transient,
+                        enter_ms: motion ? 180 : 0, exit_ms: motion ? 120 : 0, on_dismiss: { opened = false; })
+                layout(pad: 5)
+                linear(axis: .vertical, cross: .stretch)
+                // Animate the surface at its final size, so flip and scroll geometry stay stable.
+                timer(enabled: motion && !expanded, delay_ms: 0, on_timeout: { expanded = true; })
+                transform(scale_x: expanded || !motion ? 1.f : .98f, scale_y: expanded || !motion ? 1.f : .87f,
+                          pivot_x: .5, pivot_y: .5)
+                transition(enabled: motion, scale_x: TweenSpec::ease_out(.18), scale_y: TweenSpec::ease_out(.20))
+                paint(color: panel_bg(dark), radius: 10)
+                border(width: 1, color: line_color(dark), radius: 10)
+                shadow(color: fc::rgb(0x061834, dark ? .40f : .17f), radius: 10, blur: 14, offset_y: 4)
+                focus()
+                keyboard(on_key: { (ev) =>
+                    if (ev.key == Key::Tab) {
+                        if (ev.pressed) opened = false;
+                        return true;
+                    }
+                    if (ev.modifiers != PointerModifiers::None) return false;
+                    const int last = int(items.size()) - 1;
+                    const int rows = std::min(last + 1, max_visible);
+                    const int page = std::max(1, rows - 1);
+                    int next = current;
+                    switch (ev.key) {
+                    case Key::Home: next = 0; break;
+                    case Key::End: next = last; break;
+                    case Key::Up: --next; break;
+                    case Key::Down: ++next; break;
+                    case Key::PageUp: next -= page; break;
+                    case Key::PageDown: next += page; break;
+                    case Key::Space: case Key::Enter: case Key::NumpadEnter:
+                        if (ev.pressed && !ev.repeated && current <= last) {
+                            opened = false;
+                            if (items[current] != value) on_change(items[current]);
+                        }
+                        return true;
+                    default: return false;
+                    }
+                    if (ev.pressed && last >= 0) {
+                        current = std::clamp(next, 0, last);
+                        offset = std::clamp(offset, (current + 1 - rows) * 30.f, current * 30.f);
+                    }
+                    return true;
+                })
+                ScrollView(width: .auto, height: std::min(int(items.size()), max_visible) * 30.f,
+                           offset_y: offset, chain: false, show_bars: true, radius: 6,
+                           on_scroll: { (x, y) => offset = y; }) {
+                    for (i in option_indices(int(items.size()))) key(i) {
+                        node {
+                            layout(height: 30, pad_left: 9, pad_right: int(items.size()) > max_visible ? 18 : 9)
+                            linear(axis: .horizontal, cross: .center, gap: 6)
+                            paint(color: current == i ? tone(dark, 0x293A54, 0xEAF1FD) : clear(), radius: 6)
+                            transition(enabled: motion, background_color: TweenSpec::ease_out(.10))
+                            cursor(style: .hand)
+                            input(on_state: { (h,p) => if (h) current = i; }, on_click: {
+                                opened = false;
+                                if (items[i] != value) on_change(items[i]);
+                            })
+                            Label(value: items[i], size: 13, color: items[i] == value ? blue(dark) : ink(dark),
+                                  weight: items[i] == value ? 600 : 400)
+                            Spacer()
+                            if (items[i] == value) { Icon(glyph: fc::Glyph::check, size: 14, color: blue(dark)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

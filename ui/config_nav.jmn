@@ -1,0 +1,61 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import cpp "config_demo.h"
+
+@View ConfigTab {
+    @Context dark: Bool = true
+    let title: String
+    let glyph: fc::Glyph
+    let count: Int = -1
+    let active: Bool
+    let compact: Bool
+    @Event choose: () -> Void
+    Action(grow: 1, height: tight(window) ? 33 : 37, radius: 8, gap: compact ? 5 : 7,
+           hover: fc::rgb(0x559DFF, .08f), press: fc::rgb(0x559DFF, .14f), run: { choose(); }) {
+        if (!compact) { Icon(glyph: glyph, size: 17, color: active ? blue(dark) : sub(dark)) }
+        Label(value: title, size: compact ? 13 : 13.5, weight: active ? 600 : 500,
+              color: active ? blue(dark) : sub(dark))
+        if (count >= 0 && !compact) {
+            Label(value: std::to_string(count), family: "Segoe UI", size: 12, weight: 600,
+                  color: active ? blue(dark) : sub(dark))
+        }
+    }
+}
+
+@View ConfigNav {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let nodes: Int
+    let groups: Int
+    let rules: Int
+    let sizes: fc::ConfigLayout
+    let active: Int
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: .fill, height: tight(window) ? 33 : 37)
+        stack(h: .start, v: .center)
+        if (active >= 0) {
+            node {
+                layout(width: sizes.content / fc::config_tab_count, height: .fill)
+                paint(color: tone(dark, 0x233B61, 0xE6F0FF), radius: 8)
+                transform(translate_x: sizes.content * active / fc::config_tab_count)
+                transition(enabled: motion, translate_x: TweenSpec::ease_out(.22))
+                hit_test(policy: .none)
+            }
+        }
+        Row(width: .fill) {
+            ConfigTab(title: fc::tr(lang, "config.nav.general"), glyph: fc::Glyph::sliders, active: active == 0,
+                      compact: sizes.compact, choose: { choose(0); })
+            ConfigTab(title: "DNS", glyph: fc::Glyph::globe, active: active == 1,
+                      compact: sizes.compact, choose: { choose(1); })
+            ConfigTab(title: fc::tr(lang, "config.nav.nodes"), glyph: fc::Glyph::server, active: active == 2, count: nodes,
+                      compact: sizes.compact, choose: { choose(2); })
+            ConfigTab(title: fc::tr(lang, "config.nav.groups"), glyph: fc::Glyph::bars, active: active == 3, count: groups,
+                      compact: sizes.compact, choose: { choose(3); })
+            ConfigTab(title: fc::tr(lang, "config.nav.rules"), glyph: fc::Glyph::swap, active: active == 4, count: rules,
+                      compact: sizes.compact, choose: { choose(4); })
+        }
+    }
+}

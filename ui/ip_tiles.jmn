@@ -1,0 +1,230 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "stats_info.jmn"
+import cpp "ip_card.h"
+import cpp "ip_report.h"
+
+enum IpTone { good, warning, risk, neutral }
+
+func result_ink(dark: Bool, state: IpTone) -> Color {
+    if (state == IpTone::neutral) return sub(dark);
+    if (state == IpTone::risk) return tone(dark, 0xFF9B95, 0xBD3935);
+    if (state == IpTone::warning) return tone(dark, 0xFFCC75, 0x955A0E);
+    return green(dark);
+}
+
+@View IpTag {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let title: String
+    let state: IpTone = .good
+    let ready: Bool = true
+    node {
+        layout(height: 21, pad_x: 7)
+        stack(h: .center, v: .center)
+        paint(color: state == IpTone::neutral ? tone(dark, 0x28354B, 0xE8F0FC) :
+                     state == IpTone::risk ? tone(dark, 0x462E39, 0xFFEAE7) :
+                     state == IpTone::warning ? tone(dark, 0x453926, 0xFFF0D6) : tone(dark, 0x153E3B, 0xDDF8EF), radius: 6)
+        layer(opacity: ready ? 1.f : 0.f)
+        transform(translate_y: ready ? 0.f : 4.f)
+        transition(enabled: motion, opacity: TweenSpec::ease_out(.16), translate_y: TweenSpec::ease_out(.20),
+                   background_color: TweenSpec::ease_out(.2))
+        Label(value: title, size: 12, weight: 600, color: result_ink(dark, state))
+    }
+}
+
+@View IpTile {
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    let height: Float
+    let compact: Bool = false
+    @Content children
+    node {
+        layout(width: .fill, height: height, pad_x: compact ? 10 : 14, pad_y: 10)
+        stack(h: .stretch, v: .stretch)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x1C2739, 0xF9FBFF)), radius: 11)
+        border(width: 1, color: glass_edge(dark, daffy_background, tone(dark, 0x2B394F, 0xDDE6F4)), radius: 11)
+        children()
+    }
+}
+
+@View IpTileHeading {
+    @Context dark: Bool = true
+    let title: String
+    let glyph: fc::Glyph
+    Row(gap: 6) {
+        Icon(glyph: glyph, color: blue(dark), size: 16)
+        Label(value: title, size: 13.5, weight: 600)
+    }
+}
+
+@View IpLine {
+    @Context dark: Bool = true
+    let name: String
+    @Content children
+    node {
+        layout(width: .fill, grow: 1)
+        linear(axis: .horizontal, cross: .center, gap: 4)
+        Label(value: name, size: 12.5, color: sub(dark))
+        Spacer()
+        children()
+    }
+}
+
+@View IpExitSample {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let site: Int
+    let data: fc::ip::Reading
+    let ready: Bool
+    let compact: Bool
+    Column(width: 0, grow: 1, height: .fill, main: .center, cross: .center, gap: 3) {
+        Row(gap: 6) {
+            Icon(glyph: site == 0 ? fc::Glyph::globe : site == 1 ? fc::Glyph::server : fc::Glyph::connections, size: 14,
+                 color: site == 0 ? blue(dark) : site == 1 ? tone(dark, 0xFFAC5D, 0xD26911) : green(dark))
+            Label(value: std::array<std::string, 3>{fc::tr(lang, "ip.china"), "Cloudflare", "ChatGPT"}[site], size: 12, color: sub(dark))
+        }
+        node {
+            layer(opacity: ready ? 1.f : 0.f)
+            transform(translate_y: ready ? 0.f : 4.f)
+            transition(enabled: motion, opacity: TweenSpec::ease_out(.16), translate_y: TweenSpec::ease_out(.2))
+            Tooltip(text: data.exits[site].empty() ? fc::tr(lang, "ip.unavailable") : data.exits[site]) {
+                Row(gap: 7) {
+                    if (!data.iso.empty() && data.exits[site] == data.address) {
+                        node {
+                            layout(width: 17, height: 12.75)
+                            image(source: fc::flag(data.iso), fit: .fill, radius: 2)
+                        }
+                    }
+                    Label(value: fc::ip::masked(data.exits[site]), family: "Segoe UI", weight: 600,
+                          size: compact ? 15 : 17)
+                }
+            }
+        }
+    }
+}
+
+@View IpCompare {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let data: fc::ip::Reading
+    let progress: Float
+    let compact: Bool
+    Row(width: .fill, height: .fill) {
+        Column(width: compact ? 94 : 126, height: .fill, main: .center, cross: .center, gap: 4) {
+            IpTileHeading(title: fc::tr(lang, "ip.compare"), glyph: fc::Glyph::swap)
+            IpTag(title: fc::tr(lang, data.exit_count() < 3 ? "ip.incomplete" : data.same() ? "ip.same" : "ip.differ"),
+                  state: data.same() ? .good : .warning, ready: progress >= .42f)
+        }
+        for (site in std::array{0, 1, 2}) key(site) {
+            node { layout(width: 1, height: 34) paint(color: line_color(dark)) }
+            IpExitSample(site: site, data: data, ready: progress >= .12f + site * .13f, compact: compact)
+        }
+    }
+}
+
+@View IpTrust {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let data: fc::ip::Reading
+    let progress: Float
+    let state: IpTone
+    let compact: Bool
+    Column(width: .fill, gap: 7) {
+        Row(width: .fill, height: 29, gap: compact ? 3 : 5) {
+            IpTileHeading(title: compact ? fc::tr(lang, "ip.trust_compact") : fc::tr(lang, "ip.trust"), glyph: fc::Glyph::shield)
+            HelpTip(topic: "trust")
+            Spacer()
+            Label(value: data.score < 0 ? "—" : std::to_string(int(std::round(data.score * progress))), family: "Segoe UI",
+                  size: 21, weight: 700, color: result_ink(dark, state))
+            IpTag(title: data.grade, state: state, ready: progress >= .90f)
+        }
+        Tooltip(text: fc::tr(lang, "ip.trust_tip")) {
+            Row(width: .fill, height: 6, gap: 3) {
+                for (i in option_indices(20)) key(i) {
+                    node {
+                        layout(width: 0, grow: 1, height: 6)
+                        stack(h: .stretch, v: .stretch)
+                        paint(color: tone(dark, 0x303E56, 0xDFE7F4), radius: 2)
+                        node {
+                            layout(width: .fill, height: .fill)
+                            paint(color: result_ink(dark, state), radius: 2)
+                            transform(scale_x: std::clamp(data.score * progress / 5.f - i, 0.f, 1.f),
+                                      pivot_x: 0, pivot_y: .5)
+                            transition(enabled: motion, background_color: TweenSpec::ease_out(.2))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View IpRiskMark {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let name: String
+    let full: String
+    let hit: Bool
+    let known: Bool
+    let ready: Bool
+    node {
+        layout(width: 0, grow: 1, height: .fill)
+        stack(h: .stretch, v: .stretch)
+        paint(color: !ready || !known ? line_color(dark) : hit ? tone(dark, 0x462E39, 0xFFEAE7) : tone(dark, 0x183538, 0xE6F7F2), radius: 7)
+        transition(enabled: motion, background_color: TweenSpec::ease_out(.18))
+        Tooltip(text: full + (ready ? !known ? " · " + fc::tr(lang, "ip.verify") : hit ? fc::tr(lang, "ip.flagged") : fc::tr(lang, "ip.clear") : fc::tr(lang, "ip.pending"))) {
+            Column(width: .fill, height: .fill, main: .center, cross: .center, gap: 2) {
+                node {
+                    layout(width: 15, height: 15)
+                    layer(opacity: ready ? 1.f : 0.f)
+                    transform(translate_y: ready ? 0.f : 4.f)
+                    transition(enabled: motion, opacity: TweenSpec::ease_out(.16), translate_y: TweenSpec::ease_out(.20))
+                    Icon(glyph: !known ? fc::Glyph::minus : hit ? fc::Glyph::close : fc::Glyph::check, size: 15,
+                         color: !known ? sub(dark) : hit ? result_ink(dark, IpTone::risk) : green(dark))
+                }
+                Label(value: name, size: 11.5, weight: 500, color: ready && hit ? result_ink(dark, IpTone::risk) : ink(dark))
+            }
+        }
+    }
+}
+
+@View IpProfile {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let data: fc::ip::Reading
+    let progress: Float
+    let compact: Bool
+    Column(width: .fill, height: .fill, cross: .stretch) {
+        IpTrust(data: data, progress: progress, compact: compact,
+                state: data.score < 0 ? .warning : data.score >= 80 ? .good : data.score >= 60 ? .warning : .risk)
+        Spacer(height: 8)
+        StatsRow(info_size: 13, name: fc::tr(lang, "ip.location"), value: data.location)
+        IpLine(name: fc::tr(lang, "ip.type")) {
+            Label(value: data.kind.empty() ? data.network : data.network + " · " + data.kind, size: 13, weight: 500)
+        }
+        StatsRow(info_size: 13, name: fc::tr(lang, "ip.provider"), value: data.provider)
+        StatsRow(info_size: 13, name: "ASN", value: data.asn)
+        Spacer(height: 6)
+        Hairline()
+        Row(width: .fill, height: 38) {
+            IpTileHeading(title: fc::tr(lang, "ip.security"), glyph: fc::Glyph::flask)
+            Spacer()
+            Label(value: progress < .94f ? fc::tr(lang, "ip.checking") : data.known() < 5 ? fc::tf(lang, "ip.coverage", data.known(), data.risk_hits()) : data.risk_hits() == 0 ? fc::tr(lang, "ip.none") :
+                         fc::tf(lang, "ip.flags", data.risk_hits()), size: 12.5, weight: 500,
+                  color: progress < .94f ? sub(dark) : data.risk_hits() ? result_ink(dark, IpTone::risk) : data.known() < 5 ? sub(dark) : green(dark))
+        }
+        Row(width: .fill, height: 49, gap: compact ? 4 : 7) {
+            for (i in std::array{0, 1, 2, 3, 4}) key(i) {
+                IpRiskMark(name: std::array<std::string, 5>{"VPN", fc::tr(lang, "ip.proxy"), "Tor", fc::tr(lang, "ip.crawler"), fc::tr(lang, "ip.abuse")}[i],
+                           full: std::array<std::string, 5>{"VPN", fc::tr(lang, "ip.proxy_full"), "Tor", fc::tr(lang, "ip.bots"), fc::tr(lang, "ip.history")}[i],
+                           hit: data.risks[i].value_or(false), known: data.risks[i].has_value(),
+                           ready: progress >= .30f + .16f * i)
+            }
+        }
+    }
+}

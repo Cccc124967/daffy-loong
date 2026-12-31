@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>白龙觉醒 · daffy-loong</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#101936;color:#fff;font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;user-select:none}
+body{--gutter:clamp(22px,4.1vw,82px);--night:0}#scene,#ui,.wash{position:fixed;inset:0;width:100%;height:100%}
+#scene{display:block}#ui,.wash{pointer-events:none;transition:opacity .55s}
+.wash{background:radial-gradient(ellipse 75% 87% at 0% 99%,#253964bf,transparent 82%),linear-gradient(160deg,#1b38644f,transparent 31%);opacity:calc(1 - var(--night)*.78)}
+header,footer,.line,.controls,.brand,button{display:flex;align-items:center}
+header{position:absolute;top:calc(var(--gutter)*.74);left:var(--gutter);right:var(--gutter);justify-content:space-between}
+.brand{gap:11px;font-size:clamp(17px,1.55vw,24px);letter-spacing:.025em;font-weight:500;text-shadow:0 1px 12px #0a233c33}
+.brand svg{width:1.72em;height:1.72em}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.6}
+button{position:relative;font:inherit;justify-content:center;color:white;padding:0;cursor:pointer;pointer-events:auto;border:1px solid #fff6;border-radius:60px;height:47px;min-width:47px;background:#16285035;box-shadow:0 4px 22px #26355912,inset 0 1px 1px #fff2;backdrop-filter:blur(16px);transition:background .25s,transform .25s,border-color .3s}button:focus-visible{outline:2px solid white;outline-offset:5px}button:hover{background:#b1c6ff61;border-color:#fff9;transform:translateY(-2px)}button:active{transform:scale(.965)}
+button[data-help]::after{content:attr(data-help);opacity:0;position:absolute;white-space:nowrap;font-size:12px;letter-spacing:.03em;font-weight:400;bottom:calc(100% + 9px);background:#0e1d3dbd;line-height:2.5;padding:0 12px;pointer-events:none;border-radius:9px;transition:opacity .16s}
+header button[data-help]::after{right:0;bottom:auto;top:calc(100% + 9px)}
+button[data-help]:hover::after{opacity:1;transition-delay:.5s}
+.controls{gap:11px}
+#auto{gap:9px;padding:0 19px;font-size:13px;font-weight:500;letter-spacing:.06em}
+#auto svg{width:17px}#auto[aria-pressed=true]{background:#d9ebff42;border-color:#ffffffa8}
+footer{position:absolute;left:var(--gutter);bottom:calc(var(--gutter)*1.06);align-items:flex-start;flex-direction:column}
+.names{position:relative;width:35vw;height:clamp(112px,11.8vw,205px);margin-bottom:clamp(16px,2vw,35px);text-shadow:0 4px 35px #10264a4a}
+.name{position:absolute;bottom:0;left:0;white-space:nowrap;transform-origin:0% 100%}
+.title{font:italic 400 clamp(68px,8.4vw,154px)/1.1 Georgia,'Times New Roman',serif;letter-spacing:-.052em;position:relative;display:inline-block;margin-left:-.025em}
+.title svg{position:absolute;right:-.32em;top:.145em;width:.21em;height:.25em;fill:#fff;stroke:none;animation:glint 3.1s ease-in-out infinite}
+@keyframes glint{50%{transform:scale(.78);opacity:.58}}
+.line{margin-top:10px;font-size:clamp(12px,1.04vw,18px);font-weight:500;letter-spacing:.28em;gap:14px}
+.dash{display:inline-block;height:1px;background:#fff9;width:42px;position:relative}.dash:after{content:"";position:absolute;width:5px;height:5px;background:#fff;top:-2px;right:0;transform:rotate(45deg)}
+#proxy{gap:21px;padding:0 17px 0 21px;font-size:14px;font-weight:500;letter-spacing:.08em;height:51px}
+.toggle{display:inline-flex;width:44px;height:24px;align-items:center;background:#111d3d66;border-radius:30px;padding:3px;box-shadow:inset 0 1px 2px #09132450;transition:.35s}
+.toggle:after{content:"";background:white;box-shadow:0 1px 5px #18306966;width:18px;height:18px;border-radius:50%;transition:.38s cubic-bezier(.18,.69,.21,1.22)}
+[aria-checked=true] .toggle{background:#84ceff;box-shadow:0 0 15px #67e8ff6e}[aria-checked=true] .toggle:after{transform:translateX(20px)}
+#pause{width:51px;height:51px}
+#pause[aria-pressed=false] .play,#pause[aria-pressed=true] .pause{display:none}
+.track{position:absolute;bottom:2.5vh;height:20px;left:var(--gutter);right:var(--gutter);display:flex;align-items:center;opacity:.68;transition:opacity .2s}
+.track:hover{opacity:1}.track:before,#fill{content:"";position:absolute;left:0;height:1px;right:0;background:#ffffff63}
+#fill{width:0;background:white;right:auto;box-shadow:0 0 5px #fff}
+#fill:after{content:"";position:absolute;right:-3px;top:-2.5px;width:6px;height:6px;transform:rotate(45deg);background:#fff;box-shadow:0 0 8px white}
+#time{cursor:pointer;opacity:0;height:100%;width:100%;margin:0;pointer-events:auto}
+body.keynav .track:focus-within{outline:1px dashed #fff9;outline-offset:4px}
+body.manual .track,body.clean #ui,body.clean .wash{opacity:0}body.manual .track input,body.clean #ui *{pointer-events:none}
+body.clean{cursor:none}
+#status{position:fixed;inset:0;display:grid;place-items:center;background:#14234a;color:#e9f5ff;font-size:15px;letter-spacing:.16em;transition:opacity .4s;pointer-events:none}
+#status[hidden]{opacity:0}body.capture #ui,body.capture #status{display:none}
+@media (max-height:620px){footer{bottom:45px}.title{font-size:clamp(52px,11.5vh,72px)}.names{height:100px;margin-bottom:17px}.line{margin-top:5px}header{top:20px}button{height:40px;min-width:40px}#proxy,#pause{height:44px}#pause{width:44px}}
+@media (max-aspect-ratio:1/1){.names{margin-bottom:22px;height:116px}footer{bottom:7vh}.controls{gap:8px}header{top:26px}.brand{font-size:16px;gap:6px}#auto{padding:0;width:42px;min-width:42px;height:42px}#auto span{display:none}#full{height:42px;min-width:42px}.line{letter-spacing:.18em;gap:9px}.title{font-size:61px}.wash{background:linear-gradient(0deg,#172651ac,transparent 44%,transparent 78%,#25335766)}}
+@media (max-aspect-ratio: 4/5){
+footer{top:max(77px,12vh);bottom:auto}
+.names{height:auto;margin:0 0 20px}.name{position:relative}.name#night{position:absolute;top:0}
+.title{font-size:clamp(46px,7vh,68px)}
+.wash{background:radial-gradient(ellipse 99% 57% at 5% 14%,#1526579e,transparent 97%)}
+}
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="白龙觉醒，云雾与星海之间的动态壁纸"></canvas>
+<div id="ui">
+<div class="wash"></div>
+<header>
+<div class="brand"><svg viewBox="0 0 44 44" aria-hidden="true"><path d="M22 2C24 17 26 20 40 22C26 24 24 26 22 42C20 26 18 24 4 22C18 20 20 17 22 2Z" fill="white" stroke="none"/><ellipse cx="22" cy="22" rx="20" ry="8" stroke-width="1.2" transform="rotate(-37 22 22)"/><circle cx="11" cy="9" r="1.7" fill="white" stroke="none"/></svg>daffy-loong</div>
+<div class="controls"><button id="auto" aria-pressed="true" aria-label="自动演示" data-help="切换自动演示"><svg viewBox="0 0 24 24"><path d="M19 8a8 8 0 0 0-14.5 1M19 3v5h-5M5 16a8 8 0 0 0 14.5-1M5 21v-5h5"/></svg><span>自动演示</span></button>
+<button id="full" aria-label="全屏" data-help="全屏 · F"><svg viewBox="0 0 24 24"><path d="M3 9V4h6m6 0h6v5m0 6v5h-6M9 20H3v-5"/></svg></button></div>
+</header>
+<footer>
+<div class="names">
+<div class="name" id="day"><div class="title">Daffy<svg viewBox="0 0 26 35"><path d="M13 0Q14 16 26 17.5Q14 19 13 35Q12 19 0 17.5Q12 16 13 0"/></svg></div><div class="line"><i class="dash"></i>憨憨龙 · 云间小憩</div></div>
+<div class="name" id="night" style="opacity:0"><div class="title">Astra<svg viewBox="0 0 26 35"><path d="M13 0Q14 16 26 17.5Q14 19 13 35Q12 19 0 17.5Q12 16 13 0"/></svg></div><div class="line"><i class="dash"></i>白龙女王 · 星辰觉醒</div></div>
+</div>
+<div class="controls"><button id="proxy" role="switch" aria-checked="false" data-help="仅模拟状态 · 空格">模拟代理<span class="toggle"></span></button>
+<button id="pause" aria-label="暂停" aria-pressed="false" data-help="暂停 · P"><svg viewBox="0 0 24 24" class="pause" stroke-width="3.5"><path d="M8 5v14m8-14v14"/></svg><svg viewBox="0 0 24 24" class="play" fill="currentColor"><path d="M6 4l14 8-14 8z"/></svg></button></div>
+</footer>
+<div class="track"><div id="fill"></div><input type="range" aria-label="演示进度" id="time" min="0" max="16" value="0" step=".001"></div>
+</div>
+<div id="status">白龙觉醒　✧　载入中</div>
+<script>/* bundle */</script>
+</body></html>

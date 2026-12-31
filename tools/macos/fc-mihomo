@@ -1,0 +1,132 @@
+#!/usr/bin/python3
+"""Manage this user's WSM-only test instance without installing a login item."""
+import http.client, json, os, pathlib, re, socket, subprocess, sys, time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+RUN = ROOT / "run"
+CONFIG = RUN / "config.yaml"
+LABEL = "org.daffy-loong.mihomo-lab"
+DOMAIN = "gui/" + str(os.getuid())
+JOB = DOMAIN + "/" + LABEL
+HOST = "127.0.0.1"
+CTL = 17892
+PORT = 17891
+
+def launch(*args, check=True):
+    return subprocess.run(["/bin/launchctl", *args], capture_output=True, text=True, check=check)
+
+def job():
+    current = launch("print", JOB, check=False)
+    if current.returncode:
+        return None
+    if str(ROOT / (LABEL + ".plist")) not in current.stdout:
+        raise RuntimeError("The launchd label belongs to another job")
+    pid = re.search(r"^\s*pid = (\d+)\s*$", current.stdout, re.M)
+    return int(pid[1]) if pid else 0
+
+def check():
+    subprocess.run([str(ROOT / "bin/mihomo"), "-t", "-d", str(RUN), "-f", str(CONFIG)], check=True, stdout=subprocess.DEVNULL)
+    print("Config OK")
+
+def owned():
+    pid = job()
+    if not pid:
+        raise RuntimeError("Lab core stopped")
+    found = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid), "-i", "-Fn"], text=True, capture_output=True)
+    sockets = [v[1:] for v in found.stdout.splitlines() if v.startswith('n') and '->' not in v]
+    if sorted(sockets) != sorted([HOST + ":" + str(n) for n in (PORT, PORT, CTL)]):
+        raise RuntimeError("Unexpected listeners on lab PID " + str(pid))
+    return pid
+
+def api(path, payload=None, auth=True):
+    conn = http.client.HTTPConnection(HOST, CTL, timeout=4)
+    headers = {"Content-Type": "application/json"}
+    if auth:
+        secret = re.search(r'^secret: "([a-f0-9]{64})"$', CONFIG.read_text(), re.M)
+        if not secret:
+            raise RuntimeError("Invalid lab token format")
+        headers["Authorization"] = "Bearer " + secret[1]
+    try:
+        conn.request("GET" if payload is None else "PUT", path, None if payload is None else json.dumps(payload), headers)
+        res = conn.getresponse()
+        data = res.read()
+        if not auth:
+            return res.status
+        if res.status != (200 if payload is None else 204):
+            raise RuntimeError("Controller HTTP " + str(res.status))
+        return json.loads(data) if data else None
+    finally:
+        conn.close()
+
+def status(machine=False):
+    pid = owned()
+    if api('/version', auth=False) != 401:
+        raise RuntimeError("Controller did not require a token")
+    ver, cfg, stats = api("/version"), api("/configs"), api("/connections")
+    if (ver.get("meta"), ver.get("version")) != (True, "v1.19.36"):
+        raise RuntimeError("Unexpected lab core version")
+    if (cfg["mixed-port"], cfg["mode"], cfg["allow-lan"], cfg["tun"]["enable"]) != (PORT, "rule", False, False):
+        raise RuntimeError("Unexpected effective configuration")
+    if machine:
+        print(json.dumps({"version":ver["version"],"pid":pid,"up":stats["uploadTotal"],
+                          "down":stats["downloadTotal"],"connections":len(stats["connections"] or [])}))
+        return
+    print("mihomo", ver["version"], "pid", pid, "rule | HTTP + SOCKS5 127.0.0.1:17891 | API 127.0.0.1:17892 (auth required)")
+    print("LAN off | TUN off | upload", stats["uploadTotal"], "download", stats["downloadTotal"], "connections", len(stats["connections"] or []))
+
+def stop():
+    if job() is not None:
+        launch("bootout", JOB)
+        for _ in range(50):
+            if job() is None:
+                break
+            time.sleep(.1)
+        else:
+            raise RuntimeError("Waiting for launchd timed out")
+    print("Lab core stopped")
+
+def start():
+    if job():
+        return status()
+    check()
+    if job() == 0:
+        stop()
+    for port, proto in [(PORT, socket.SOCK_STREAM), (PORT, socket.SOCK_DGRAM), (CTL, socket.SOCK_STREAM)]:
+        with socket.socket(socket.AF_INET, proto) as sock:
+            sock.bind((HOST,port))
+    launch("bootstrap", DOMAIN, str(ROOT / (LABEL + ".plist")))
+    for attempt in range(40):
+        try:
+            return status()
+        except (RuntimeError, OSError):
+            if attempt == 39:
+                stop()
+                raise
+            time.sleep(.15)
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv)>1 else "status"
+    if cmd == "status": status()
+    elif cmd == "snapshot":
+        if not job(): print('{"pid":0}')
+        else: status(True)
+    elif cmd == "start": start()
+    elif cmd == "stop": stop()
+    elif cmd == "restart": check(); stop(); start()
+    elif cmd == "check": check()
+    elif cmd == "reload":
+        check()
+        owned()
+        api("/configs?force=true", {"payload":CONFIG.read_text()})
+        status()
+    elif cmd == "test":
+        subprocess.run([str(ROOT / "bin/fc-mihomo-smoke"), *sys.argv[2:]],check=True)
+    else: sys.exit("Usage: fc-mihomo [status|start|stop|restart|check|reload|test]")
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as exc:
+        sys.exit(exc.stderr or str(exc))
+    except (OSError, RuntimeError) as exc:
+        sys.exit(str(exc))

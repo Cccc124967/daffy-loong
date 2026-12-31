@@ -1,0 +1,13 @@
+{
+  "licenses.title": "第三方许可证",
+  "licenses.summary": "mihomo、libyaml、flag-icons 和 JMN 的第三方组件",
+  "licenses.libyaml": "libyaml 用于解析配置编辑器中的 YAML。",
+  "licenses.open": "查看全部 ({})",
+  "licenses.mihomo": "mihomo 内核单独安装。此许可仅适用于内核。",
+  "licenses.flags": "flag-icons 7.9.0 提供国家和地区旗帜图标。",
+  "licenses.sdk": "此许可随 JMN {} SDK 提供，适用于所选第三方组件。",
+  "licenses.copy": "复制原文",
+  "licenses.copied": "已复制",
+  "licenses.copyFailed": "复制失败",
+  "licenses.missing": "无法读取内嵌的许可证。"
+}

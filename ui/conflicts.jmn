@@ -1,0 +1,108 @@
+import "std"
+import "base.jmn"
+import "config_dialog.jmn"
+import "conflict_report.jmn"
+import cpp "desktop_core.h"
+import cpp "home_proxy.h"
+import cpp "conflict_view.h"
+
+@View ConflictWatch {
+    let fast: Bool
+    @Event poll: () -> Void
+    @State tick: Int = 0
+    node {
+        timer(restart: tick, delay_ms: fast ? 90 : 700, on_timeout: {
+            poll();
+            tick = (tick + 1) % 100000;
+        })
+    }
+}
+
+@View ConflictActions {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let ready: Bool
+    @Event check: (Bool) -> Void
+    @Event close: () -> Void
+    Row(width: .fill, gap: 8, height: 34) {
+        for (tun in std::array{false, true}) key(tun) {
+            node {
+                input(enabled: ready)
+                layer(opacity: ready ? 1.f : .48f)
+                Action(height: 34, pad_x: 12, gap: 6, normal: tone(dark, 0x223B5E, 0xE6F0FF),
+                       run: { if (ready) check(tun); }) {
+                    Icon(glyph: tun ? fc::Glyph::signal : fc::Glyph::pulse, size: 15, color: blue(dark))
+                    Label(value: fc::tr(lang, tun ? "conflict.tunCheck" : "conflict.ordinaryCheck"),
+                          color: blue(dark), size: 13, weight: 600)
+                }
+            }
+        }
+        Spacer()
+        Action(height: 34, pad_x: 18, normal: tone(dark, 0x283346, 0xEBEFF5), run: { close(); }) {
+            Label(value: fc::tr(lang, "settings.done"), color: ink(dark), size: 13, weight: 600)
+        }
+    }
+}
+
+// Opening the sheet only reads published reports. A manual check is
+// independent of the traffic probe and never replays the blocked action.
+@View ConflictDialog {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    @State proxy_pending: Bool = fc::home_proxy().activity().pending
+    @Event retired: () -> Void
+    @State closing: Bool = false
+    @State reports: fc::ConflictView = fc::desktop_core().conflicts()
+    @State scan: fc::ConflictScan = fc::ConflictScan{}
+    ConfigDialog(max_width: 660, closing: closing, retired: { retired(); }) {
+        header {
+            SectionTitle(title: fc::tr(lang, "conflict.title"), glyph: fc::Glyph::connections)
+        }
+        ConflictWatch(fast: scan.waiting() || reports.scanning, poll: {
+            const auto next = fc::desktop_core().conflicts();
+            const bool pending = fc::home_proxy().activity().pending;
+            if (pending != proxy_pending) proxy_pending = pending;
+            if (scan.waiting()) scan = scan.poll(next);
+            if (next != reports) reports = next;
+        })
+        if (reports.empty()) {
+            Label(value: fc::tr(lang, "conflict.empty"), color: sub(dark), size: 14)
+        }
+        if (reports.preflight.present()) {
+            ConflictReport(report: reports.preflight)
+        }
+        if (reports.observed.present()) {
+            ConflictReport(report: reports.observed)
+        }
+        node {
+            layout(width: .fill)
+            text(content: fc::tr(lang, "conflict.readOnly"), wrap: .word, size: 12.5 * font_scale, color: sub(dark))
+        }
+        footer {
+            Column(width: .fill, gap: 9, cross: .stretch) {
+                node {
+                    layout(width: .fill)
+                    text(content: proxy_pending ? fc::tr(lang, "conflict.busy") : scan.note(lang, reports),
+                         wrap: .word, size: 12.5 * font_scale, color: sub(dark))
+                }
+                ConflictActions(ready: reports.can_scan() && !scan.waiting() && !proxy_pending,
+                                check: { (tun) =>
+                                    if (fc::home_proxy().activity().pending || scan.waiting()) return;
+                                    scan = fc::desktop_core().diagnose(reports.staged, tun);
+                                    reports = fc::desktop_core().conflicts();
+                                }, close: { closing = true; })
+            }
+        }
+    }
+}
+
+@View ConflictLink {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Event open: () -> Void
+    Action(height: 30, pad_x: 10, gap: 5, normal: tone(dark, 0x233B5D, 0xE7F0FD), run: { open(); }) {
+        Icon(glyph: fc::Glyph::connections, size: 15, color: blue(dark))
+        Label(value: fc::tr(lang, "conflict.open"), size: 12.5, weight: 600, color: blue(dark))
+    }
+}

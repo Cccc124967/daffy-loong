@@ -1,0 +1,411 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import "daily.jmn"
+import "route_views.jmn"
+import "services.jmn"
+import "detail_routes.jmn"
+import cpp "tray.h"
+import cpp "group_view.h"
+import cpp "home_proxy.h"
+import cpp "route_view.h"
+import cpp "title_feedback.h"
+import cpp "service_model.h"
+
+enum HomeCard { none, groups, services }
+
+// Keep both keyed views alive. The active surface is painted last, including
+// on the way back, so the left-hand card can pass over its right-hand neighbor.
+func paint_order(front: HomeCard) -> List<HomeCard> {
+    if (front == HomeCard::groups) return {HomeCard::services, HomeCard::groups};
+    return {HomeCard::groups, HomeCard::services};
+}
+
+@View HomePinsButton {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let expanded: Bool
+    let mode: Int
+    let narrow: Bool
+    @Event layout_change: (Int) -> Void
+    @Event arrange: () -> Void
+    node {
+        layout(width: expanded ? 94 : narrow ? 72 : 84, height: 28)
+        stack(h: .end, v: .center)
+        clip(enabled: true)
+        transition(enabled: motion, width: card_curve(expanded))
+        node {
+            layout(width: narrow ? 72 : 84, height: 28)
+            stack(h: .end, v: .center)
+            layer(opacity: expanded ? 0.f : 1.f)
+            transition(enabled: motion, opacity: expanded ? TweenSpec::ease_out(.10) : TweenSpec::ease_out(.18, .06))
+            input(enabled: !expanded)
+            hit_test(policy: expanded ? .none : .passthrough)
+            RouteViewPicker(chosen: mode, cell: narrow ? 22 : 26, choose: { (next) => layout_change(next); })
+        }
+        node {
+            layout(width: 94, height: 28)
+            stack(h: .end, v: .center)
+            layer(opacity: expanded ? 1.f : 0.f)
+            transition(enabled: motion, opacity: expanded ? TweenSpec::ease_out(.18, .06) : TweenSpec::ease_out(.10))
+            input(enabled: expanded)
+            hit_test(policy: expanded ? .opaque : .none)
+            Action(height: 28, gap: 4, pad_x: 4, run: { arrange(); }) {
+                Icon(glyph: fc::Glyph::sliders, size: 14, color: blue(dark))
+                Label(value: fc::tr(lang, "home.route.arrange"), size: 13, color: blue(dark))
+            }
+        }
+    }
+}
+
+@View HomeBackButton {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let expanded: Bool
+    @Event back: () -> Void
+    node {
+        layout(width: expanded ? 78 : 0, height: 28)
+        stack(h: .end, v: .center)
+        clip(enabled: true)
+        layer(opacity: expanded ? 1.f : 0.f)
+        transition(enabled: motion, width: card_curve(expanded),
+                   opacity: expanded ? TweenSpec::ease_out(0.18, 0.06) : TweenSpec::ease_out(0.10))
+        input(enabled: expanded)
+        hit_test(policy: expanded ? .opaque : .none)
+        Action(width: 72, height: 28, gap: 4, normal: tone(dark, 0x263F64, 0xE9F1FF), run: { back(); }) {
+            node {
+                layout(width: 15, height: 15)
+                transform(rotation_deg: 180, pivot_x: 0.5, pivot_y: 0.5)
+                Icon(glyph: fc::Glyph::right, size: 15, color: blue(dark))
+            }
+            Label(value: fc::tr(lang, "home.back"), size: 13, weight: 500, color: blue(dark))
+        }
+    }
+}
+
+@View RouteTestButtons {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let progress: String
+    let expanded: Bool
+    let wide: Float
+    let pinned: Bool
+    @Event measure: (Bool) -> Void
+    if (!progress.empty()) {
+        Tooltip(text: fc::tr(lang, "speed.cancel")) {
+            Action(height: 28, gap: 4, pad_x: 4, run: { measure(false); }) {
+                Icon(glyph: fc::Glyph::close, size: 14, color: blue(dark))
+                if (expanded || wide >= 425) {
+                    Label(value: progress, size: 13, color: blue(dark))
+                }
+            }
+        }
+    } else {
+        if (expanded) {
+            Tooltip(text: fc::tr(lang, "speed.routeTip")) {
+                Action(height: 28, gap: 4, pad_x: 4, run: { measure(false); }) {
+                    Icon(glyph: fc::Glyph::pulse, size: 15, color: blue(dark))
+                    Label(value: fc::tr(lang, "speed.routes"), size: 13, color: blue(dark))
+                }
+            }
+        }
+        if ((wide >= 425 && pinned) || expanded) {
+            Tooltip(text: expanded ? fc::tr(lang, "home.route.best") : fc::tr(lang, "home.route.bestPinned")) {
+                Action(height: 28, gap: 4, pad_x: 4, run: { measure(true); }) {
+                    Icon(glyph: fc::Glyph::signal, size: 14, color: blue(dark))
+                    Label(value: fc::tr(lang, "home.route.fast"), size: 13, color: blue(dark))
+                }
+            }
+        }
+    }
+}
+
+@View CardHeading {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let groups: Bool
+    let expanded: Bool
+    let wide: Float
+    let home: fc::Home
+    let mode: Int
+    @Event layout_change: (Int) -> Void
+    let testing: Bool
+    @Event back: () -> Void
+    @Event create: () -> Void
+    let progress: String
+    @Event measure: (Bool) -> Void
+    @Event arrange: () -> Void
+    @Event test: () -> Void
+
+    Row(width: .fill, height: 28, gap: 6) {
+        node {
+            linear(axis: .horizontal, cross: .center, gap: 7)
+            transform(scale_x: expanded ? 1.12f : 1.f, scale_y: expanded ? 1.12f : 1.f, pivot_x: 0, pivot_y: 0.5)
+            transition(enabled: motion, scale_x: card_curve(expanded), scale_y: card_curve(expanded))
+            SectionTitle(title: groups ? fc::tr(lang, "home.routes") :
+                                !expanded && wide < 350 ? fc::tr(lang, "home.connectivityShort") : fc::tr(lang, "home.connectivity"),
+                         glyph: groups ? fc::Glyph::connections : fc::Glyph::pulse)
+            if (!groups && (expanded || wide >= 306)) {
+                Tooltip(text: fc::tr(lang, "speed.httpsTip")) {
+                    Label(value: "HTTPS", size: 11.5, color: sub(dark))
+                }
+            }
+            node {
+                layout(width: 14, height: 14)
+                layer(opacity: expanded ? 0.f : 1.f)
+                transition(enabled: motion, opacity: TweenSpec::linear(0.10))
+                Icon(glyph: fc::Glyph::right, size: 14)
+            }
+        }
+        Spacer()
+        if (groups) {
+            HomePinsButton(expanded: expanded, mode: mode, narrow: wide < 360,
+                           layout_change: { (next) => layout_change(next); }, arrange: { arrange(); })
+            RouteTestButtons(expanded: expanded, wide: wide, pinned: home.favorites.size() > 1,
+                             progress: progress, measure: { (choose) => measure(choose); })
+            Action(height: 28, pad_x: 4, run: { create(); }) {
+                Label(value: fc::tr(lang, "home.new"), size: 13, weight: 500, color: blue(dark))
+            }
+        } else {
+            Action(height: 28, gap: 5, pad_x: 3, run: { if (!testing) test(); }) {
+                Icon(glyph: fc::Glyph::reload, size: 15, color: blue(dark))
+                Label(value: testing ? fc::tr(lang, "home.checking") : fc::tr(lang, "home.testAll"), size: 13, color: blue(dark))
+            }
+        }
+        HomeBackButton(expanded: expanded, back: { back(); })
+    }
+}
+
+@View CardSummary {
+    @Context motion: Bool = true
+    let expanded: Bool
+    let groups: Bool
+    let mode: Int
+    let wide: Float
+    let home: fc::Home
+    let checks: fc::Checks
+    @Event edit: (fc::Home) -> Void
+    @Event sheet: (fc::GroupSheet) -> Void
+    @Event test: (Int) -> Void
+    // Keep both content layers mounted through the crossfade. Only
+    // the visible layer receives input or participates in Tab order.
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .stretch, v: .stretch)
+        input(enabled: !expanded)
+        hit_test(policy: expanded ? .none : .passthrough)
+        layer(opacity: expanded ? 0.f : 1.f)
+        transition(enabled: motion, opacity: expanded ? TweenSpec::linear(0.083, 0.01) : TweenSpec::ease_out(0.12, 0.043))
+        if (groups) {
+            RouteLayouts(home: home, wide: wide, mode: mode,
+                         edit: { (next) => edit(next); }, sheet: { (next) => sheet(next); })
+        } else {
+            ServiceSummary(home: home, checks: checks, test: { (site) => test(site); })
+        }
+    }
+}
+
+@View HomeSurface {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    @Context motion: Bool = true
+    let groups: Bool
+    @Context route_timeout: Int = 5000
+    let selected: Bool
+    let expanded: Bool
+    let moving: Bool
+    let wide: Float
+    let tall: Float
+    let full_width: Float
+    let full_height: Float
+    let inset: Float
+    let home: fc::Home
+    let checks: fc::Checks
+    @Event expand: () -> Void
+    @Event back: () -> Void
+    @Event edit: (fc::Home) -> Void
+    @Event sheet: (fc::GroupSheet) -> Void
+    @Event test: (Int) -> Void
+    @State over: Bool = false
+    @State ring: Bool = false
+    @State route_view: Int = fc::load_route_view()
+    @State sweep: fc::RouteSweep = fc::RouteSweep{}
+
+    // Animate the actual layout box from its bottom corner. Only enable
+    // geometry tweens during the reveal so resizing a window always tracks 1:1.
+    node {
+        layout(width: expanded ? full_width : wide, height: expanded ? full_height : tall)
+        stack(h: .stretch, v: .stretch)
+        transition(enabled: motion && moving, width: card_curve(expanded), height: card_curve(expanded))
+        hover_within(on_change: { (inside) => over = inside; })
+        cursor(style: expanded ? .arrow : .hand)
+        focus(enabled: !expanded, on_state: { (f, visible) => ring = f && visible; })
+        input(on_click: { if (!expanded) expand(); })
+        timer(enabled: sweep.active(), restart: sweep.tick, delay_ms: 125, on_timeout: {
+            auto next = sweep;
+            if (!next.active()) return;
+            if (next.stale(home)) {
+                sweep = fc::RouteSweep{};
+                feedback.warning("speed.cancelled");
+                return;
+            }
+            if (!next.poll()) {
+                sweep = next;
+                return;
+            }
+            sweep = fc::RouteSweep{};
+            auto updated = home;
+            if (!next.publish(updated)) { feedback.warning("speed.cancelled"); return; }
+            const auto best = next.best();
+            if (next.choose && !best.empty() && best != fc::current_group(updated).id) {
+                if (!fc::home_proxy().allow_change(feedback)) { edit(updated); return; }
+                edit(fc::select_group(updated, best));
+                return;
+            }
+            edit(updated);
+            if (next.offline()) feedback.warning("speed.coreMissing");
+            else if (best.empty()) feedback.warning("home.route.noDelay");
+            else if (next.choose) feedback.success("home.route.alreadyFastest");
+            else if (next.success()) feedback.success("speed.proxyDone");
+            else feedback.warning("speed.proxyIncomplete");
+        })
+        hit_test(policy: .opaque)
+        node {
+            layout(width: .fill, height: .fill, pad_x: inset, pad_y: tight(window) ? 11 : 15)
+            linear(axis: .vertical, gap: tight(window) ? 6 : 13, cross: .stretch)
+            transform(scale_x: motion && over && !expanded && !moving ? 1.018f : 1.f,
+                      scale_y: motion && over && !expanded && !moving ? 1.018f : 1.f,
+                      pivot_x: 0.5, pivot_y: 0.5)
+            paint(color: page_panel_bg(dark, daffy_background), radius: expanded ? 17 : 13)
+            border(color: ring && !expanded ? blue(dark) :
+                          over && !expanded && !moving ? tone(dark, 0x426393, 0xBED3F4) : page_panel_edge(dark, daffy_background),
+                   radius: expanded ? 17 : 13, width: 1)
+            shadow(color: expanded ? fc::rgb(0x071939, dark ? 0.24f : 0.06f) :
+                          over && !moving ? fc::rgb(0x071939, dark ? 0.40f : 0.13f) : clear(),
+                   radius: expanded ? 17 : 13, blur: 14, offset_y: 5)
+            clip(enabled: true, radius: expanded ? 17 : 13)
+            transition(enabled: motion, scale_x: hover_curve(over, moving), scale_y: hover_curve(over, moving),
+                       shadow_color: hover_curve(over, moving), border_color: hover_curve(over, moving),
+                       corner_radius: card_curve(expanded))
+            CardHeading(groups: groups, wide: wide, expanded: expanded, home: home, testing: checks.busy(),
+                        mode: route_view, layout_change: { (next) => route_view = next; },
+                        create: { sheet(fc::GroupSheet::editor(home)); }, test: { test(-1); }, back: { back(); },
+                        arrange: { sheet(fc::GroupSheet::arrange(home)); },
+                        progress: sweep.active() ? std::to_string(sweep.completed()) + "/" + std::to_string(sweep.samples.size()) : std::string{},
+                        measure: { (choose) =>
+                            if (sweep.active()) {
+                                sweep = fc::RouteSweep{};
+                                feedback.warning("speed.cancelled");
+                                return;
+                            }
+                            if (choose && !fc::home_proxy().allow_change(feedback)) return;
+                            const auto next = fc::RouteSweep::start(home, !expanded, choose, route_timeout);
+                            if (!next.active()) feedback.warning("home.route.noDelay");
+                            else sweep = next;
+                        })
+            node {
+                layout(width: .fill, grow: 1)
+                stack(h: .start, v: .start)
+                clip(enabled: true)
+                CardSummary(groups: groups, expanded: expanded, mode: route_view, home: home, wide: wide, checks: checks,
+                            edit: { (next) => edit(next); }, sheet: { (next) => sheet(next); }, test: { (site) => test(site); })
+                node {
+                    layout(width: full_width - 2 * inset, height: full_height - (tight(window) ? 56 : 71))
+                    stack(h: .stretch, v: .stretch)
+                    input(enabled: expanded)
+                    hit_test(policy: expanded ? .opaque : .none)
+                    paint(color: daffy_background ? clear() : panel_bg(dark))
+                    layer(opacity: expanded ? 1.f : 0.f)
+                    transform(translate_y: expanded ? 0.f : 10.f)
+                    transition(enabled: motion, opacity: expanded ? TweenSpec::ease_in_out(0.115, 0.012) : TweenSpec::linear(0.095, 0.007),
+                               translate_y: card_curve(expanded))
+                    if (selected) {
+                        DetailPages(groups: groups, home: home, checks: checks, wide: full_width,
+                                    mode: route_view, layout_change: { (next) => route_view = next; },
+                                    edit: { (next) => edit(next); }, sheet: { (next) => sheet(next); },
+                                    test: { (site) => test(site); })
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Route native Back through an event so JMN invalidates the affected bindings.
+@View HomeBackKey {
+    @Event back: () -> Void
+    node {
+        timer(delay_ms: 0, on_timeout: {
+            fc::bind_home_back(::jmn::dsl_runtime::bind_view_callback(*this, [this] { back(); }));
+        })
+    }
+}
+
+@View HomeBoard {
+    @Context motion: Bool = true
+    @Context current: Route = .home
+    let home: fc::Home
+    let wide: Float
+    let right: Float
+    let top: Float
+    let tall: Float
+    let dialog: Bool
+    @Event edit: (fc::Home) -> Void
+    @Event sheet: (fc::GroupSheet) -> Void
+    @Content children
+    @State front: HomeCard = .none
+    @State expanded: Bool = false
+    @State moving: Bool = false
+    let checks: fc::Checks
+    @Event test: (Int) -> Void
+
+    node {
+        layout(width: .fill, grow: 1)
+        stack(h: .stretch, v: .stretch)
+        timer(enabled: moving, restart: expanded ? 1 : 2, delay_ms: motion ? card_curve(expanded).duration_sec * 1000 + 15 : 0,
+              on_timeout: { moving = false; if (!expanded) front = HomeCard::none; })
+        HomeBackKey(back: {
+            if (current == Route::home && expanded && !dialog) {
+                expanded = false;
+                moving = true;
+            }
+        })
+        node {
+            layout(width: .fill, height: .fill)
+            stack(h: .stretch, v: .start)
+            input(enabled: front == HomeCard::none)
+            hit_test(policy: front == HomeCard::none ? .passthrough : .none)
+            layer(opacity: expanded ? 0.f : 1.f)
+            transition(enabled: motion, opacity: TweenSpec::ease_out(expanded ? 0.30 : 0.20))
+            node {
+                // Stop background timers once the card has fully covered this row.
+                layout(width: .fill, height: top, visibility: expanded && !moving ? .hidden : .visible)
+                linear(axis: .horizontal, gap: 15, cross: .stretch)
+                children()
+            }
+        }
+        for (card in paint_order(front)) key(card) {
+            node {
+                layout(width: .fill, height: .fill)
+                stack(h: card == HomeCard::groups ? .start : .end, v: .end)
+                hit_test(policy: front == HomeCard::none || front == card ? .passthrough : .none)
+                input(enabled: front == HomeCard::none || front == card)
+                layer(opacity: expanded && front != card ? 0.f : 1.f)
+                transition(enabled: motion, opacity: TweenSpec::ease_out(expanded ? 0.30 : 0.20))
+                HomeSurface(groups: card == HomeCard::groups, selected: card == front, expanded: expanded && front == card,
+                            moving: moving && front == card, wide: card == HomeCard::groups ? wide - right - 15 : right,
+                            tall: tall - top - (tight(window) ? 11 : 15), full_width: wide, full_height: tall,
+                            inset: card == HomeCard::groups ? (wide - right - 15 < 380 ? 14 : 20) : (right < 300 ? 16 : 20),
+                            home: home, checks: checks,
+                            expand: { front = card; expanded = true; moving = true; },
+                            back: { expanded = false; moving = true; },
+                            edit: { (next) => edit(next); }, sheet: { (next) => sheet(next); },
+                            test: { (site) => test(site); })
+            }
+        }
+    }
+}

@@ -1,0 +1,225 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "config_group_edit.jmn"
+import cpp "config_demo.h"
+
+@View ConfigListTag {
+    @Context dark: Bool = true
+    let value: String
+    node {
+        layout(height: 23, pad_x: 8)
+        stack(h: .center, v: .center)
+        paint(color: tone(dark, 0x203A39, 0xE0F7F1), radius: 6)
+        Label(value: value, size: 12, color: green(dark), weight: 500)
+    }
+}
+
+@View ConfigRouteTile {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::mihomo::Profile
+    let id: String
+    node {
+        layout(width: .fill, height: tight(window) ? 70 : 86, pad_x: 14)
+        linear(axis: .vertical, main: .center, cross: .stretch, gap: 6)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x1E293B, 0xF5F8FD)), radius: 10)
+        border(width: 1, color: glass_edge(dark, daffy_background, line_color(dark)), radius: 10)
+        if (id.empty()) {
+            node {
+                layout(width: .fill)
+                text(content: fc::tr(lang, "config.nodes.missing"), size: 13.f, wrap: .word, color: sub(dark))
+            }
+        } else {
+            Row(width: .fill, gap: 8) {
+                Icon(glyph: fc::Glyph::home, size: 18, color: blue(dark))
+                Label(value: fc::tf(lang, "config.nodes.home", fc::target_label(lang, profile, id)), size: 14, weight: 600)
+            }
+            Tooltip(text: fc::route_path(profile, id, false, lang)) {
+                Label(value: fc::route_path(profile, id, false, lang), size: 12.5, color: sub(dark))
+            }
+        }
+    }
+}
+
+@View ConfigNodeTile {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let item: fc::mihomo::Node
+    node {
+        layout(width: .fill, height: tight(window) ? 70 : 86, pad_x: 14)
+        linear(axis: .vertical, main: .center, cross: .stretch, gap: tight(window) ? 6 : 10)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x1E293B, 0xF5F8FD)), radius: 10)
+        border(width: 1, color: glass_edge(dark, daffy_background, line_color(dark)), radius: 10)
+        Row(width: .fill, gap: 10) {
+            node {
+                layout(width: 28, height: 21)
+                image(source: fc::flag(item.id), fit: .fill, radius: 3)
+                border(width: 1, color: fc::rgb(dark ? 0xFFFFFF : 0x193056, 0.14f), radius: 3)
+            }
+            Label(value: fc::sample_label(lang, item.id, item.name), size: 14, weight: 600)
+            Spacer()
+            ConfigListTag(value: item.protocol == "socks5" ? "SOCKS5" : item.protocol)
+        }
+        Label(value: item.server + ":" + std::to_string(item.port), size: 12.5, color: sub(dark))
+    }
+}
+
+func config_member_count(lang: fc::Language, count: Int) -> String {
+    return fc::tf(lang, count == 1 ? "config.group.one_member" : "config.group.members", count);
+}
+
+func member_summary(lang: fc::Language, profile: fc::mihomo::Profile, item: fc::mihomo::Group) -> String {
+    std::string names;
+    for (const auto& id : item.members) {
+        if (!names.empty()) names += "  ·  ";
+        names += fc::target_label(lang, profile, id);
+    }
+    return names;
+}
+
+func strategy_references(lang: fc::Language, profile: fc::mihomo::Profile, id: String) -> String {
+    std::string first;
+    int count = 0;
+    for (const auto& rule : profile.rules) {
+        if (rule.target != id) continue;
+        if (count++ == 0) first = rule.type == "MATCH" ? fc::tr(lang, "config.group.fallback_rule") : rule.value;
+    }
+    if (count == 1) return fc::tf(lang, "config.group.one_rule", first);
+    if (count > 1) return fc::tf(lang, "config.group.rules", first, count);
+    for (const auto& g : profile.groups)
+        if (std::ranges::find(g.members, id) != g.members.end())
+            return fc::tf(lang, "config.group.belongs_to", fc::sample_label(lang, g.id, g.name));
+    return fc::tr(lang, "config.group.unused");
+}
+
+@View ConfigGroupTile {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::mihomo::Profile
+    let item: fc::mihomo::Group
+    @Event edit: () -> Void
+    Action(width: .fill, height: tight(window) ? 96 : 116, pad_x: 15, radius: 10,
+           normal: glass_fill(dark, daffy_background, tone(dark, 0x1E293B, 0xF5F8FD)),
+           hover: tone(dark, 0x243550, 0xE8F1FF), run: { edit(); }) {
+        Column(grow: 1, gap: tight(window) ? 7 : 11) {
+            Row(width: .fill, gap: 8) {
+                Icon(glyph: fc::Glyph::bars, color: blue(dark), size: 18)
+                Column(grow: 1, cross: .start) {
+                    Label(value: fc::sample_label(lang, item.id, item.name), size: 14.5, weight: 600)
+                }
+                ConfigListTag(value: item.follow_home ? fc::tr(lang, "config.group.follow") : fc::group_strategies(lang).label_for(item.type))
+                Icon(glyph: fc::Glyph::right, size: 15)
+            }
+            if (item.follow_home) {
+                Row(width: .fill, gap: 8) {
+                    Icon(glyph: fc::Glyph::home, size: 16, color: blue(dark))
+                    Column(grow: 1, cross: .start) {
+                        Tooltip(text: fc::route_path(profile, profile.home_target, false, lang)) {
+                            Label(value: fc::target_label(lang, profile, profile.home_target),
+                                  size: 13.5, weight: 600, color: blue(dark))
+                        }
+                    }
+                    if (profile.home_target.starts_with("route:") && profile.groups.size() == 1) {
+                        Column(grow: 2, cross: .start) {
+                            Label(value: fc::route_path(profile, profile.home_target, false, lang), size: 12.5, color: sub(dark))
+                        }
+                    }
+                }
+            } else {
+                Row(width: .fill, gap: 9) {
+                    Label(value: config_member_count(lang, int(item.members.size())), size: 12.5, color: sub(dark))
+                    Column(grow: 1, cross: .start) {
+                        Tooltip(text: member_summary(lang, profile, item)) {
+                            Label(value: member_summary(lang, profile, item), size: 13)
+                        }
+                    }
+                }
+            }
+            Row(width: .fill, gap: 7) {
+                Icon(glyph: fc::Glyph::swap, size: 15)
+                Column(grow: 1, cross: .start) {
+                    Label(value: strategy_references(lang, profile, item.id), size: 12.5, color: sub(dark))
+                }
+                if (item.follow_home) {
+                    Label(value: config_member_count(lang, int(fc::mihomo::effective_members(profile, item).size())),
+                          size: 12.5, color: sub(dark))
+                }
+            }
+        }
+    }
+}
+
+@View ConfigListHeader {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let nodes: Bool
+    let count: Int
+    @Event add_group: () -> Void
+    Row(width: .fill, height: 36, gap: 10) {
+        SectionTitle(title: nodes ? fc::tr(lang, "config.nodes.title") : fc::tr(lang, "config.nav.groups"), glyph: nodes ? fc::Glyph::server : fc::Glyph::bars)
+        Label(value: nodes ? "proxies" : "proxy-groups", color: sub(dark), size: 12.5, family: "Consolas")
+        Spacer()
+        if (nodes) {
+            Label(value: fc::tf(lang, count == 1 ? "config.nodes.one" : "config.nodes.count", count), color: sub(dark), size: 12.5)
+        } else {
+            Action(height: 32, gap: 4, pad_x: 11, normal: tone(dark, 0x233D62, 0xE3EFFF), run: { add_group(); }) {
+                Label(value: "＋", color: blue(dark), size: 16, weight: 600)
+                Label(value: fc::tr(lang, "config.group.new"), color: blue(dark), size: 13, weight: 600)
+            }
+        }
+    }
+}
+
+@View ConfigLists {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let profile: fc::mihomo::Profile
+    let active: Int
+    let wide: Float
+    @Event change: (fc::mihomo::Profile) -> Void
+    @State bar: ScrollMetrics
+    @State form_id: Int = 0
+    @State editing: Bool = false
+    @State draft: fc::mihomo::Group = fc::mihomo::Group{}
+    Column(width: .fill, height: .fill, gap: tight(window) ? 8 : 12) {
+        ConfigListHeader(nodes: active == 2, count: fc::config_node_count(profile), add_group: {
+            draft = fc::mihomo::Group{"", "", "select"}; editing = true;
+        })
+        if (active == 3) {
+            Row(width: .fill, height: 21, gap: 7) {
+                Icon(glyph: fc::Glyph::info, size: 15)
+                Label(value: fc::tr(lang, "config.group.hint"),
+                      size: 12.5, color: sub(dark))
+            }
+        }
+        if (active == 3 && profile.groups.empty()) {
+            Column(width: .fill, grow: 1, main: .center, cross: .center, gap: 12) {
+                Icon(glyph: fc::Glyph::bars, size: 30)
+                Label(value: fc::tr(lang, "config.group.none"), color: sub(dark), size: 13)
+            }
+        } else {
+            DetailGrid(columns: active == 2 ? (wide < 805 ? 2 : wide < 1070 ? 3 : 4) :
+                                   (wide < 772 || profile.groups.size() == 1 ? 1 : 2),
+                       row_gap: tight(window) ? 8 : 12, bar: bar, change: { (m) => bar = m; }) {
+                if (active == 2) {
+                    for (id in fc::linked_routes(profile)) key(id) { ConfigRouteTile(profile: profile, id: id) }
+                    for (item in profile.nodes) key(item.id) { ConfigNodeTile(item: item) }
+                } else {
+                    for (item in profile.groups) key(item.id) {
+                        ConfigGroupTile(profile: profile, item: item, edit: { draft = item; editing = true; })
+                    }
+                }
+            }
+        }
+        if (editing) {
+            for (ticket in std::array{form_id}) key(ticket) {
+                ConfigGroupEdit(profile: profile, draft: draft, revise: { (next) => draft = next; },
+                                change: { (p) => change(p); }, close: { form_id = form_id + 1; editing = false; })
+            }
+        }
+    }
+}

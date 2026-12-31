@@ -1,0 +1,174 @@
+import "std"
+import cpp "i18n.h"
+import cpp "title_feedback.h"
+import "base.jmn"
+import "filter_search.jmn"
+import cpp "logbook.h"
+import cpp "log_style.h"
+
+func log_color(dark: Bool, level: Int) -> Color {
+    if (level == 2) return tone(dark, 0xF4BC63, 0xA65A07);
+    if (level == 3) return tone(dark, 0xFF8A89, 0xC1393A);
+    if (level == 4) return tone(dark, 0xB099FF, 0x7955CE);
+    return blue(dark);
+}
+
+@View LogTabs {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let selected: Int
+    let levels: Bool = false
+    let step: Float
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: (levels ? 5 : 4) * step + 6, height: 34, pad: 3)
+        stack(h: .start, v: .center)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x101724, 0xEEF2FA)), radius: 9)
+        node {
+            layout(width: step, height: 28)
+            paint(color: tone(dark, 0x293F65, 0xFFFFFF), radius: 7)
+            shadow(color: fc::rgb(0x0A1C44, .10f), blur: 4, radius: 7)
+            transform(translate_x: step * selected)
+            transition(enabled: motion, translate_x: TweenSpec::ease_out(.2))
+            hit_test(policy: .none)
+        }
+        Row(height: 28) {
+            for (i in levels ? std::vector<int>{0, 1, 2, 3, 4} : std::vector<int>{0, 1, 2, 3}) key(i) {
+                Action(width: step, height: 28, gap: 5, hover: fc::rgb(0x609AFF, .08f), run: { choose(i); }) {
+                    if (levels && i != 0 && step >= 59) {
+                        node { layout(width: 6, height: 6) paint(radius: 3, color: log_color(dark, i)) }
+                    }
+                    Label(value: levels ? fc::log_level_name(lang, i) : fc::log_style_name(lang, i), size: 12.5,
+                          weight: i == selected ? 600 : 500, color: i == selected ? blue(dark) : sub(dark))
+                }
+            }
+        }
+    }
+}
+
+@View LogFilters {
+    @Context lang: fc::Language = fc::Language::zh
+    let filter: fc::LogFilter
+    let wide: Float
+    @Event change: (fc::LogFilter) -> Void
+    Row(width: .fill, height: 34, gap: 10) {
+        LogTabs(levels: true, selected: filter.level, step: std::clamp((wide - 366.f) / 5.f, 47.f, 68.f),
+                       choose: { (i) => auto f = filter; f.level = i; change(f); })
+        Spacer()
+        OptionPicker(wide: lang == fc::Language::en ? 130 : 108, items: fc::source_labels(lang), selected: fc::source_label(lang, filter.source),
+                     choose: { (i) => auto f = filter; f.source = fc::log_sources[i]; change(f); })
+        FilterSearch(placeholder: fc::tr(lang, "logs.search"), value: filter.query, wide: std::clamp(wide - 402.f, 154.f, 238.f),
+                     edit: { (v) => auto f = filter; f.query = v; change(f); })
+    }
+}
+
+@View LogCopy {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let title: String
+    let enabled: Bool = true
+    let compact: Bool = false
+    @Event content: () -> String
+    @State copied: Int = 0
+    @State clicks: Int = 0
+    node {
+        input(enabled: enabled)
+        layer(opacity: enabled ? 1.f : .45f)
+        timer(enabled: copied != 0, restart: clicks, delay_ms: 1500, on_timeout: { copied = 0; })
+        Action(width: compact ? 32 : 102, height: 32, gap: 5, normal: tone(dark, 0x22385B, 0xE6F0FF),
+               hover: tone(dark, 0x2D4974, 0xD8E8FF), run: {
+                   if (!enabled) return;
+                   copied = window.set_clipboard_text(content()) ? 1 : -1;
+                   feedback.copied(copied == 1);
+                   clicks = clicks + 1;
+               }) {
+            Icon(glyph: copied == 1 ? fc::Glyph::check : copied == -1 ? fc::Glyph::close : fc::Glyph::copy,
+                 size: 15, color: copied == 1 ? green(dark) : blue(dark))
+            if (!compact) {
+                Label(value: copied == 1 ? fc::tr(lang, "logs.copied") : copied == -1 ? fc::tr(lang, "logs.copy_error") : title,
+                      size: 12.5, weight: 500, color: copied == 1 ? green(dark) : blue(dark))
+            }
+        }
+    }
+}
+
+@View LogLiveBadge {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let paused: Bool
+    let pending: Int
+    node {
+        layout(height: 24, pad_x: 9)
+        linear(axis: .horizontal, cross: .center, gap: 6)
+        paint(radius: 12, color: paused ? tone(dark, 0x413522, 0xFFF2CA) : tone(dark, 0x163B32, 0xDCF7EA))
+        transition(enabled: motion, background_color: TweenSpec::linear(.16))
+        node { layout(width: 6, height: 6) paint(radius: 3, color: paused ? log_color(dark, 2) : green(dark)) }
+        Label(value: !paused ? fc::tr(lang, "logs.live") : pending == 0 ? fc::tr(lang, "logs.paused") : fc::tf(lang, "logs.unread", pending),
+              color: paused ? log_color(dark, 2) : green(dark), size: 12, weight: 500)
+    }
+}
+
+@View LogMotionPicker {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let compact: Bool
+    let style: fc::LogStyle
+    @Event choose_style: (fc::LogStyle) -> Void
+    Tooltip(text: motion ? fc::tr(lang, "logs.scroll") : fc::tr(lang, "logs.disabled")) {
+        node {
+            input(enabled: motion)
+            layer(opacity: motion ? 1.f : .6f)
+            linear(axis: .horizontal, cross: .center, gap: 8)
+            if (!compact) { Label(value: fc::tr(lang, "logs.effect"), size: 12.5, color: sub(dark)) }
+            LogTabs(selected: int(motion ? style : fc::LogStyle::off), step: compact ? 50.f : 55.f,
+                    choose: { (i) => if (motion) choose_style(static_cast<fc::LogStyle>(i)); })
+        }
+    }
+}
+
+@View LogToolbar {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let compact: Bool
+    let style: fc::LogStyle
+    @Event choose_style: (fc::LogStyle) -> Void
+    let paused: Bool
+    let pending: Int
+    let can_clear: Bool
+    let filtered: Bool
+    let entries: List<fc::LogRecord>
+    @Event toggle: () -> Void
+    @Event confirm: () -> Void
+    Row(width: .fill, height: 34, gap: compact ? 6 : 9) {
+        SectionTitle(title: fc::tr(lang, "logs.title"), glyph: fc::Glyph::logs)
+        LogLiveBadge(paused: paused, pending: pending)
+        Spacer()
+        LogMotionPicker(compact: compact, style: style, choose_style: { (next) => choose_style(next); })
+        Tooltip(text: paused ? fc::tr(lang, "logs.resume_long") : fc::tr(lang, "logs.pause_tip")) {
+            Action(height: 32, gap: 5, pad_x: compact ? 8.5f : 10.f, normal: tone(dark, 0x243044, 0xEFF3FA), run: { toggle(); }) {
+                Icon(glyph: paused ? fc::Glyph::play : fc::Glyph::pause, size: 15, color: ink(dark))
+                if (!compact) { Label(value: paused ? fc::tr(lang, "logs.resume") : fc::tr(lang, "logs.pause"), size: 12.5, weight: 500) }
+            }
+        }
+        Tooltip(text: compact ? (filtered ? fc::tr(lang, "logs.copy_filter") : fc::tr(lang, "logs.copy_full")) : "") {
+            LogCopy(title: filtered ? fc::tr(lang, "logs.copy_results") : fc::tr(lang, "logs.copy_all"), enabled: !entries.empty(), compact: compact,
+                    content: { return fc::log_text(entries, lang); })
+        }
+        Tooltip(text: compact ? fc::tr(lang, "logs.clear_tip") : "") {
+            node {
+                input(enabled: can_clear)
+                layer(opacity: can_clear ? 1.f : .45f)
+                Action(height: 32, gap: 5, pad_x: compact ? 8.5f : 10.f, normal: tone(dark, 0x362630, 0xFFEEED),
+                       hover: tone(dark, 0x502A34, 0xFFDFDF), run: { if (can_clear) confirm(); }) {
+                    Icon(glyph: fc::Glyph::trash, size: 15, color: log_color(dark, 3))
+                    if (!compact) { Label(value: fc::tr(lang, "logs.clear"), size: 12.5, weight: 500, color: log_color(dark, 3)) }
+                }
+            }
+        }
+    }
+}

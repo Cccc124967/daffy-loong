@@ -1,0 +1,153 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import cpp "traffic.h"
+import cpp "system_info.h"
+import cpp "core_updates.h"
+import cpp "desktop_core.h"
+
+@View StatsRow {
+    @Context dark: Bool = true
+    let info_size: Float = 13.5
+    let name: String
+    let value: String
+    let tip: String = ""
+    let tint: std::optional<Color> = std::nullopt
+    Row(width: .fill, grow: 1, gap: 6) {
+        Label(value: name, color: sub(dark), size: info_size)
+        Column(grow: 1, cross: .end) {
+            Tooltip(text: tip.empty() ? (value.size() > 12 ? value : "") : tip) {
+                Label(value: value, size: info_size, weight: 500, color: tint.value_or(ink(dark)))
+            }
+        }
+    }
+}
+
+@View UsageMetric {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let download: Bool
+    let value: String
+    let small: Bool
+    Column(grow: 1, gap: small ? 0 : 2, cross: .start) {
+        Row(gap: 5) {
+            Icon(glyph: download ? fc::Glyph::down : fc::Glyph::up, size: 15, color: download ? blue(dark) : green(dark))
+            Label(value: download ? fc::tr(lang, "stat.downloaded") : fc::tr(lang, "stat.uploaded"), size: small ? 11.5 : 12.5, color: sub(dark))
+        }
+        Label(value: value, family: "Segoe UI", weight: 600, size: small ? 17 : 21)
+    }
+}
+
+@View UsageSummary {
+    let tick: Int
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context current: Route = .home
+    let sizes: fc::TrafficMetrics
+    let usage: fc::Usage
+    let small: Bool
+    @Event reset: () -> Void
+    @State seconds: Int = fc::elapsed_seconds()
+    Column(width: .fill, height: std::clamp(sizes.below * .275f, 99.f, 158.f), main: .space_between) {
+        Row(width: .fill, height: small ? 23 : 26, gap: 5) {
+            SectionTitle(title: fc::tr(lang, "stat.usage"), glyph: fc::Glyph::bars)
+            Spacer()
+            if (usage.saved) {
+                Label(value: fc::traffic_source(lang, tick), size: 11.5, color: sub(dark))
+            } else {
+                Label(value: fc::tr(lang, "stat.error"), size: 12, color: tone(dark, 0xFF9673, 0xBB4625))
+            }
+            Tooltip(text: fc::tr(lang, "stat.reset_tip")) {
+                Action(height: small ? 23 : 26, gap: 5, pad_x: 5, run: { reset(); }) {
+                    Icon(glyph: fc::Glyph::reload, size: 14, color: blue(dark))
+                    Label(value: fc::tr(lang, "stat.reset"), size: 13, color: blue(dark))
+                }
+            }
+        }
+        Row(width: .fill, gap: 8) {
+            UsageMetric(download: true, value: fc::format_traffic(usage.total.down), small: small)
+            UsageMetric(download: false, value: fc::format_traffic(usage.total.up), small: small)
+        }
+        Row(width: .fill, gap: 8) {
+            Column(grow: 1, cross: .start) {
+                Label(value: fc::tr(lang, "stat.since"), color: sub(dark), size: small ? 11.5 : 12)
+                Label(value: usage.date(), size: small ? 12 : 13, weight: 500)
+            }
+            Column(grow: 1, cross: .start) {
+                Label(value: fc::tr(lang, "stat.uptime"), color: sub(dark), size: small ? 11.5 : 12)
+                node {
+                    timer(enabled: current == Route::traffic, restart: seconds, delay_ms: 1000,
+                          on_timeout: { seconds = fc::elapsed_seconds(); })
+                    Label(value: fc::uptime(seconds, lang), size: small ? 12 : 13, weight: 500)
+                }
+            }
+        }
+    }
+}
+
+@View StatsSection {
+    let title: String
+    let glyph: fc::Glyph
+    let tall: Float
+    Spacer(height: std::clamp((tall - 260) * .05f, 4.f, 18.f))
+    Hairline()
+    Spacer(height: std::clamp((tall - 260) * .05f, 4.f, 18.f))
+    SectionTitle(title: title, glyph: glyph)
+    Spacer(height: tall < 340 ? 0 : tall < 410 ? 3 : 6)
+}
+
+@View SystemLines {
+    @Context lang: fc::Language = fc::Language::zh
+    let tall: Float
+    let size: Float
+    Column(width: .fill, grow: tall >= 480 ? 1.18f : tall >= 350 && tall < 410 ? .86f : 1.f) {
+        StatsSection(title: fc::tr(lang, "stat.hardware"), glyph: fc::Glyph::monitor, tall: tall)
+        if (tall < 410) {
+            StatsRow(info_size: size, name: fc::tr(lang, "stat.system"), value: fc::system_info(lang).os_version + " · " + fc::system_info(lang).os_build)
+        } else {
+            StatsRow(info_size: size, name: fc::tr(lang, "stat.os"), value: fc::system_info(lang).os_version)
+            StatsRow(info_size: size, name: fc::tr(lang, "stat.build"), value: fc::system_info(lang).os_build)
+        }
+        StatsRow(info_size: size, name: fc::tr(lang, "stat.memory"), value: fc::system_info(lang).memory)
+        if (tall < 480) {
+            StatsRow(info_size: size, name: "CPU", value: fc::system_info(lang).physical_cores + " · " + fc::system_info(lang).logical_cores)
+        } else {
+            StatsRow(info_size: size, name: fc::tr(lang, "stat.physical"), value: fc::system_info(lang).physical_cores)
+            StatsRow(info_size: size, name: fc::tr(lang, "stat.logical"), value: fc::system_info(lang).logical_cores)
+        }
+    }
+}
+
+@View ProgramLines {
+    @Context engine: fc::DesktopCoreView = fc::DesktopCoreView{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context kernel_update: fc::CoreView = fc::CoreView{}
+    @Context dark: Bool = true
+    let tall: Float
+    let size: Float
+    let tick: Int
+    Column(width: .fill, grow: 1) {
+        StatsSection(title: fc::tr(lang, "stat.app"), glyph: fc::Glyph::chip, tall: tall)
+        if (tall < 350) {
+            StatsRow(info_size: size, name: fc::tr(lang, "stat.core"), value: (engine.version.empty() ? kernel_update.installed : engine.version) + " · " + engine.status, tip: engine.detail, tint: engine.running ? green(dark) : sub(dark))
+        } else {
+            StatsRow(info_size: size, name: fc::tr(lang, "stat.mihomo"), value: engine.version.empty() ? kernel_update.installed : engine.version)
+            StatsRow(info_size: size, name: fc::tr(lang, "stat.status"), value: engine.status, tip: engine.detail, tint: engine.running ? green(dark) : sub(dark))
+        }
+        StatsRow(info_size: size, name: fc::tr(lang, "stat.version"), value: fc::app_version())
+        StatsRow(info_size: size, name: fc::tr(lang, "stat.proxy"), value: fc::system_info(lang, tick).proxy_address)
+    }
+}
+
+@View StatsInfo {
+    let tick: Int
+    let sizes: fc::TrafficMetrics
+    let usage: fc::Usage
+    @Event reset: () -> Void
+    Pane(width: sizes.info, height: sizes.below, grow: 0, inner: sizes.pad) {
+        UsageSummary(tick: tick, sizes: sizes, usage: usage, small: sizes.narrow || sizes.below < 410,
+                     reset: { reset(); })
+        SystemLines(tall: sizes.below, size: sizes.info_size)
+        ProgramLines(tall: sizes.below, size: sizes.info_size, tick: tick)
+    }
+}

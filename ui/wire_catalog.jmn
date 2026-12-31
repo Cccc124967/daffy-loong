@@ -1,0 +1,246 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import "chain.jmn"
+import cpp "node_view.h"
+import cpp "wire_graph.h"
+import cpp "<algorithm>"
+
+@View WireGrip {
+    let tint: Color
+    Row(width: 9, gap: 2.5, main: .center) {
+        GripDots(tint: tint)
+        GripDots(tint: tint)
+    }
+}
+
+// Keep a single receiver mounted across the gutter. Leave is a hover event,
+// not the end of a captured drag.
+@View WirePaletteRow {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let pool: Bool = false
+    let small: Bool = false
+    @Content children
+    @Event point: (NodePointerEvent) -> Void
+    @State over: Bool = false
+    @State held: Bool = false
+    node {
+        layout(width: .fill, height: pool ? 56 : 50, pad_x: small ? 5 : 9)
+        linear(axis: .horizontal, cross: .center, gap: small ? 7 : 9)
+        paint(color: pool ? (held ? tone(dark, 0x463C75, 0xE2D9FF) :
+                            over ? tone(dark, 0x382F61, 0xECE6FF) : tone(dark, 0x2B2749, 0xF4F1FF)) :
+                     held ? tone(dark, 0x283E60, 0xDDEAFF) :
+                     over ? tone(dark, 0x253450, 0xEDF4FF) : clear(), radius: 9)
+        border(color: pool ? tone(dark, 0x4D4378, 0xE2D9FF) : clear(), width: 1, radius: 9)
+        transition(enabled: motion, background_color: TweenSpec::ease_out(0.14))
+        hover_within(on_change: { (inside) => over = inside; })
+        cursor(style: .hand)
+        hit_test(policy: .opaque)
+        pointer(on_event: { (ev) =>
+            if (ev.phase == PointerPhase::Down && ev.button == PointerButton::Left) held = true;
+            if (!held || ev.phase == PointerPhase::Enter || ev.phase == PointerPhase::Leave) return;
+            if ((ev.phase == PointerPhase::Up && ev.button == PointerButton::Left) || ev.phase == PointerPhase::Cancel)
+                held = false;
+            point(ev);
+        })
+        WireGrip(tint: pool ? tone(dark, 0xB5A1FC, 0x9D87E1) : over ? blue(dark) : tone(dark, 0x536789, 0xB7C6DC))
+        children()
+    }
+}
+
+@View WirePoolTool {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Event point: (NodePointerEvent) -> Void
+    WirePaletteRow(pool: true, point: { (ev) => point(ev); }) {
+        node {
+            layout(width: 32, height: 32)
+            stack(h: .center, v: .center)
+            paint(color: tone(dark, 0x6854BF, 0x7958E5), radius: 9)
+            Icon(glyph: fc::Glyph::connections, size: 19, color: fc::rgb(0xFFFFFF))
+        }
+        Column(grow: 1, gap: 2) {
+            Label(value: fc::tr(lang, "home.pool.title"), size: 13.5, weight: 600, color: tone(dark, 0xCAB9FF, 0x6041C1))
+            Label(value: fc::tr(lang, "home.pool.hint"), size: 11.5, color: sub(dark))
+        }
+        Label(value: "＋", size: 17, weight: 600, color: tone(dark, 0xCAB9FF, 0x7958E5))
+    }
+}
+
+@View WireSourceRow {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let item: fc::Endpoint
+    let placed: Bool
+    let small: Bool
+    @Event point: (NodePointerEvent) -> Void
+    WirePaletteRow(small: small, point: { (ev) => point(ev); }) {
+        node {
+            layout(width: 28, height: 21)
+            image(source: fc::flag(item.code), fit: .fill, radius: 4)
+            border(color: fc::rgb(dark ? 0xF3F7FF : 0x1E3761, 0.12f), width: 1, radius: 4)
+        }
+        Column(grow: 1, gap: 2) {
+            Label(value: fc::endpoint_label(lang, item, true), size: 13, weight: 500)
+            Label(value: item.protocol, size: 11.5, color: sub(dark))
+        }
+        if (placed) {
+            Row(width: 46, main: .end) {
+                Icon(glyph: fc::Glyph::check, size: 17, color: green(dark))
+            }
+        } else {
+            Label(value: fc::latency_text(item.delay), size: 11.5, family: "Segoe UI",
+                  color: latency_color(dark, item.delay))
+        }
+    }
+}
+
+@View WireSourceHeader {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let source: Int
+    let count: Int
+    let expanded: Bool
+    @Event toggle: () -> Void
+    @Event point: (NodePointerEvent) -> Void
+    @State over: Bool = false
+    @State held: Bool = false
+    @State moved: Bool = false
+    @State x: Float = 0
+    @State y: Float = 0
+    @State ring: Bool = false
+
+    node {
+        layout(width: .fill, height: 36, pad_x: 10)
+        linear(axis: .horizontal, cross: .center, gap: 8)
+        paint(color: held ? tone(dark, 0x2D4060, 0xDFEAFD) : over ? tone(dark, 0x26354E, 0xE8EFFB) :
+                     tone(dark, 0x202C41, 0xF0F4FA), radius: 8)
+        border(width: 1.5, radius: 8, color: ring ? blue(dark) : clear())
+        transition(enabled: motion, background_color: TweenSpec::ease_out(0.14))
+        hover_within(on_change: { (inside) => over = inside; })
+        focus(on_state: { (focused, visible) => ring = focused && visible; })
+        keyboard(on_key: { (ev) =>
+            if (ev.key != Key::Enter && ev.key != Key::NumpadEnter && ev.key != Key::Space) return false;
+            if (ev.pressed && !ev.repeated) toggle();
+            return true;
+        })
+        cursor(style: .hand)
+        hit_test(policy: .opaque)
+        pointer(on_event: { (ev) =>
+            if (ev.phase == PointerPhase::Down && ev.button == PointerButton::Left) {
+                x = ev.position.x; y = ev.position.y; held = true; moved = false;
+            } else if (!held || ev.phase == PointerPhase::Enter || ev.phase == PointerPhase::Leave) return;
+            const float dx = ev.position.x - x, dy = ev.position.y - y;
+            if (dx * dx + dy * dy > 16.f) moved = true;
+            if (count > 0) point(ev);
+            if (ev.phase == PointerPhase::Cancel) held = false;
+            if (ev.phase == PointerPhase::Up && ev.button == PointerButton::Left) {
+                held = false;
+                if (!moved) toggle();
+            }
+        })
+        node {
+            layout(width: 14, height: 14)
+            transform(rotation_deg: expanded ? 90 : 0, pivot_x: 0.5, pivot_y: 0.5)
+            transition(enabled: motion, rotation_deg: TweenSpec::ease_out(0.21))
+            Icon(glyph: fc::Glyph::right, size: 14, color: sub(dark))
+        }
+        Column(grow: 1) {
+            Label(value: fc::subscription_label(lang, fc::subscriptions()[source]), weight: 600, size: 13)
+        }
+        Label(value: fc::tf(lang, "home.node.count", count), size: 11.5, color: sub(dark))
+        if (count > 0) {
+            WireGrip(tint: over ? blue(dark) : tone(dark, 0x637B9D, 0xA5B7D3))
+        }
+    }
+}
+
+@View WireSection {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let source: Int
+    let ids: List<Int>
+    let expanded: Bool
+    let small: Bool
+    let placed: List<Int>
+    @Event toggle: () -> Void
+    @Event point: (Int, NodePointerEvent) -> Void
+    @State retained: Bool = false
+
+    Column(width: .fill) {
+        WireSourceHeader(source: source, count: int(ids.size()), expanded: expanded,
+                         toggle: { toggle(); }, point: { (ev) => point(fc::WireGraph::source_tool(source), ev); })
+        // Clip a full-size list as the section grows. Delay unmount until
+        // the reverse transition ends so collapsing never flashes blank.
+        node {
+            layout(width: .fill, height: expanded ? (ids.empty() ? 40.f : 52.f * ids.size()) : 0.f)
+            stack(h: .stretch, v: .start)
+            clip(enabled: true)
+            hit_test(policy: expanded ? .passthrough : .none)
+            input(enabled: expanded)
+            layer(opacity: expanded ? 1.f : 0.f)
+            transition(enabled: motion, height: TweenSpec::bezier(0.32, 0.2f, 0.78f, 0.28f, 1.f),
+                       opacity: TweenSpec::ease_out(expanded ? 0.22 : 0.24))
+            timer(enabled: expanded != retained, delay_ms: !expanded && motion ? 335 : 0,
+                  on_timeout: { retained = expanded; })
+            if (expanded || (motion && retained)) {
+                if (ids.empty()) {
+                    Row(width: .fill, height: 40, main: .center) {
+                        Label(value: fc::tr(lang, "home.node.none"), size: 12, color: sub(dark))
+                    }
+                } else {
+                    Column(width: .fill, height: 52.f * ids.size(), gap: 2) {
+                        for (id in ids) key(id) {
+                            WireSourceRow(item: fc::endpoints()[id], small: small,
+                                          placed: std::ranges::find(placed, id) != placed.end(),
+                                          point: { (ev) => point(id, ev); })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View WireCatalog {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let wide: Float
+    let tall: Float
+    let placed: List<Int>
+    @Event point: (Int, NodePointerEvent) -> Void
+    @State opened: List<Int> = std::vector<int>{0}
+    @State bar: ScrollMetrics
+
+    Column(width: wide, height: tall, gap: 8) {
+        Row(width: .fill, height: 30) {
+            Label(value: fc::tr(lang, "home.node.groups"), size: 15, weight: 600)
+            Spacer()
+            Label(value: fc::tr(lang, "home.node.dragHint"), size: 11.5, color: sub(dark))
+        }
+        WirePoolTool(point: { (ev) => point(fc::WireGraph::pool_tool, ev); })
+        ScrollView(height: 0, grow: 1, chain: false, elastic: motion, offset_y: bar.y, on_metrics: { (m) => bar = m; }) {
+            bars {
+                ScrollBar(metrics: bar, thickness: 5, track_color: clear(),
+                          thumb_color: tone(dark, 0x465671, 0xC1D0E7), on_seek: { (y) => bar.y = y; })
+            }
+            node {
+                layout(width: .fill, pad_right: 9)
+                linear(axis: .vertical, cross: .stretch, gap: 6)
+                for (source in fc::source_tabs()) key(source) {
+                    WireSection(source: source, ids: fc::WireGraph::candidates(source), placed: placed, small: wide < 260,
+                                expanded: std::ranges::find(opened, source) != opened.end(),
+                                point: { (id, ev) => point(id, ev); }, toggle: {
+                                    auto next = opened;
+                                    if (!std::erase(next, source)) next.push_back(source);
+                                    opened = next;
+                                })
+                }
+            }
+        }
+    }
+}

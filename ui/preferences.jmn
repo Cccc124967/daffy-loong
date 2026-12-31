@@ -1,0 +1,970 @@
+import "std"
+import cpp "i18n.h"
+import cpp "title_feedback.h"
+import "base.jmn"
+import "network_visuals.jmn"
+import "shortcut_settings.jmn"
+import "log_settings.jmn"
+import "hook_settings.jmn"
+import "hotspot_settings.jmn"
+import "lan_notices.jmn"
+import "core_updates.jmn"
+import "conflicts.jmn"
+import "mcp_settings.jmn"
+import "config_dialog.jmn"
+import cpp "autostart.h"
+import cpp "app_update.h"
+import cpp "relaunch.h"
+import cpp "desktop_relaunch.h"
+import cpp "desktop_core.h"
+import cpp "desktop_mcp.h"
+import cpp "home_proxy.h"
+import cpp "core_updates.h"
+import cpp "preferences.h"
+import cpp "network_settings.h"
+import cpp "artwork.h"
+import cpp "system_info.h"
+
+// The system preview pairs both palettes, split between the two miniature panels.
+@View ThemeSample {
+    @Context daffy_background: Bool = false
+    let left_dark: Bool
+    let right_dark: Bool
+    node {
+        layout(width: .fill, grow: 1)
+        stack(h: .stretch, v: .stretch)
+        clip(enabled: true, radius: 6)
+        border(color: glass_edge(left_dark, daffy_background, tone(left_dark, 0x35415A, 0xD1DCEC)), radius: 6, width: 1)
+        Row(width: .fill, height: .fill, cross: .stretch) {
+            node { layout(width: 32) paint(color: glass_fill(left_dark, daffy_background, canvas_bg(left_dark))) }
+            node { layout(grow: 1) paint(color: glass_fill(left_dark, daffy_background, canvas_bg(left_dark))) }
+            node { layout(grow: 1) paint(color: glass_fill(right_dark, daffy_background, canvas_bg(right_dark))) }
+        }
+        Row(width: .fill, height: .fill, pad: 6, gap: 6, cross: .stretch) {
+            node {
+                layout(width: 26, height: .fill, pad: 4)
+                linear(axis: .vertical, gap: tight(window) ? 4 : 6)
+                paint(color: glass_fill(left_dark, daffy_background, tone(left_dark, 0x1D2739, 0xFFFFFF)), radius: 4)
+                Icon(glyph: fc::Glyph::logo, size: 10, color: fc::rgb(0xFFFFFF))
+                node { layout(width: 18, height: 4) paint(color: blue(left_dark), radius: 2) }
+                node { layout(width: 14, height: 3) paint(color: tone(left_dark, 0x536888, 0xBDCCE1), radius: 2) }
+                node { layout(width: 16, height: 3) paint(color: tone(left_dark, 0x536888, 0xBDCCE1), radius: 2) }
+            }
+            Column(grow: 1, gap: 4) {
+                if (daffy_background) {
+                    node {
+                        layout(width: .fill, grow: 1.5)
+                        paint(color: page_panel_bg(left_dark, daffy_background), radius: 4)
+                        border(color: page_panel_edge(left_dark, daffy_background), width: 1, radius: 4)
+                    }
+                } else {
+                    node {
+                        layout(width: .fill, grow: 1.5)
+                        image(source: fc::theme_landscape(left_dark), radius: 4, fit: .fill)
+                    }
+                }
+                Row(width: .fill, grow: 1, gap: 4, cross: .stretch) {
+                    node {
+                        layout(grow: 1, pad: 4)
+                        linear(axis: .vertical, main: .space_between)
+                        paint(color: glass_fill(left_dark, daffy_background, tone(left_dark, 0x26334A, 0xFFFFFF)), radius: 4)
+                        node { layout(width: 16, height: 3) paint(color: sub(left_dark), radius: 2) }
+                        node { layout(width: 26, height: 3) paint(color: blue(left_dark), radius: 2) }
+                    }
+                    node {
+                        layout(grow: 1, pad: 4)
+                        linear(axis: .horizontal, main: .space_between, cross: .center)
+                        paint(color: glass_fill(right_dark, daffy_background, tone(right_dark, 0x26334A, 0xFFFFFF)), radius: 4)
+                        node { layout(width: 12, height: 3) paint(color: sub(right_dark), radius: 2) }
+                        node { layout(width: 10, height: 5) paint(color: blue(right_dark), radius: 3) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View ThemeTile {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let mode: fc::Theme
+    let active: Bool
+    @Event select: () -> Void
+    @State over: Bool = false
+    @State ring: Bool = false
+
+    node {
+        layout(grow: 1, height: .fill, pad: tight(window) ? 7 : 9)
+        linear(axis: .vertical, gap: tight(window) ? 5 : 7, cross: .stretch)
+        focus(on_state: { (f,v) => ring = f && v; })
+        input(on_state: { (h,p) => over = h; }, on_click: { select(); })
+        transition(enabled: motion, background_color: TweenSpec::linear(0.12), border_color: TweenSpec::ease_out(.16))
+        paint(color: glass_fill(dark, daffy_background, active ? tone(dark, 0x203457, 0xEAF2FF) :
+                     over ? tone(dark, 0x243047, 0xEFF3FB) : tone(dark, 0x141B29, 0xF8FAFE)), radius: 11)
+        border(color: active || ring ? blue(dark) : glass_edge(dark, daffy_background, tone(dark, 0x354057, 0xDBE4F2)),
+               width: active || ring ? 1.6 : 1, radius: 11)
+        ThemeSample(left_dark: mode != fc::Theme::light, right_dark: mode == fc::Theme::dark)
+        Row(width: .fill, height: 21, pad_x: 3) {
+            Label(value: mode == fc::Theme::dark ? fc::tr(lang, "settings.theme.dark") : mode == fc::Theme::light ? fc::tr(lang, "settings.theme.light") : fc::tr(lang, "settings.system"),
+                  size: 14, weight: 600, color: active ? blue(dark) : ink(dark))
+            Spacer()
+            node {
+                layout(width: 18, height: 18)
+                stack(h: .center, v: .center)
+                paint(color: active ? fc::rgb(0x427EFA) : clear(), radius: 9)
+                border(color: active ? clear() : tone(dark, 0x4A5871, 0xAFBFD5), width: 1.5, radius: 9)
+                if (active) { Icon(glyph: fc::Glyph::check, color: fc::rgb(0xFFFFFF), size: 13) }
+            }
+        }
+    }
+}
+
+@View ThemePicker {
+    let prefs: fc::Preferences
+    @Event change: (fc::Preferences) -> Void
+    Row(width: .fill, grow: 1, gap: tight(window) ? 10 : 14) {
+        ThemeTile(mode: fc::Theme::dark, active: prefs.theme == fc::Theme::dark,
+                  select: { change(fc::set_theme(prefs, fc::Theme::dark)); })
+        ThemeTile(mode: fc::Theme::light, active: prefs.theme == fc::Theme::light,
+                  select: { change(fc::set_theme(prefs, fc::Theme::light)); })
+        ThemeTile(mode: fc::Theme::system, active: prefs.theme == fc::Theme::system,
+                  select: { change(fc::set_theme(prefs, fc::Theme::system)); })
+    }
+}
+
+@View PreferenceName {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let glyph: fc::Glyph
+    let title: String
+    let note: String
+    let topic: String = ""
+    Row(grow: 1, gap: 9) {
+        Icon(glyph: glyph, size: 18)
+        Column(grow: 1, cross: .start, gap: 4) {
+            Row(gap: topic.empty() ? 7 : 4) {
+                Label(value: title, weight: 500)
+                if (!topic.empty()) { HelpTip(topic: topic, title_only: topic == "daffy_loong") }
+            }
+            if (!note.empty()) {
+                Tooltip(text: note) { Label(value: note, size: 12, color: sub(dark)) }
+            }
+        }
+    }
+}
+
+func preference_row_height() -> Float { return 72.f; }
+
+@View PreferenceRow {
+    let glyph: fc::Glyph
+    let title: String
+    let note: String
+    let topic: String = ""
+    @Content children
+    node {
+        layout(width: .fill, height: preference_row_height())
+        linear(axis: .horizontal, cross: .center, gap: 7)
+        PreferenceName(glyph: glyph, title: title, note: note, topic: topic)
+        children()
+    }
+}
+
+@View PreferenceToggle {
+    let glyph: fc::Glyph
+    let title: String
+    let note: String
+    let topic: String = ""
+    let checked: Bool
+    @Event toggle: () -> Void
+    Action(width: .fill, height: preference_row_height(), start: true, run: { toggle(); }) {
+        PreferenceName(glyph: glyph, title: title, note: note, topic: topic)
+        SwitchTrack(checked: checked)
+    }
+}
+
+@View LanguagePreference {
+    @Context lang: fc::Language = fc::Language::zh
+    let prefs: fc::Preferences
+    let control: Float
+    @Event change: (fc::Preferences) -> Void
+    PreferenceRow(glyph: fc::Glyph::globe, title: fc::tr(lang, "settings.language"),
+                  note: prefs.language == fc::Language::system ? fc::tr(lang, lang == fc::Language::zh ? "settings.language.zh" : "settings.language.en") :
+                        fc::tr(lang, "settings.language.instant")) {
+        OptionPicker(items: std::vector<std::string>{fc::tr(lang, "settings.system"), fc::tr(lang, "settings.language.zh"), fc::tr(lang, "settings.language.en")},
+                     selected: prefs.language == fc::Language::system ? fc::tr(lang, "settings.system") :
+                               prefs.language == fc::Language::zh ? fc::tr(lang, "settings.language.zh") : fc::tr(lang, "settings.language.en"),
+                     wide: std::max(152.f, control), choose: { (i) =>
+                         change(fc::set_language(prefs, static_cast<fc::Language>(i)));
+                     })
+    }
+}
+
+func preference_width(wide: Float) -> Float {
+    return std::clamp(138.f + (wide - 596.f) * .12f, 138.f, 168.f);
+}
+
+func renderer_status(lang: fc::Language, active: fc::Renderer, requested: fc::Renderer, compact: Bool) -> String {
+    if (active == fc::Renderer::unknown) return "—";
+    const auto name = active == fc::Renderer::software ? fc::tr(lang, "settings.render.cpu") : fc::renderer_name(lang, active);
+    if (fc::renderer_pending(active, requested))
+        return compact ? fc::tr(lang, "settings.render.pending") : fc::tf(lang, "settings.render.activePending", name);
+    return fc::tf(lang, "settings.render.active", name);
+}
+
+// The viewport fills the card. Fixed-height rows stay at the top when they fit.
+@View PreferenceCard {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let title: String
+    let glyph: fc::Glyph
+    let compact: Bool
+    @State bar: ScrollMetrics
+    @Content children
+    Pane(width: 0, height: .fill, inner: compact ? 6 : 8) {
+        Row(width: .fill, height: 30, pad_x: compact ? 6 : 10) {
+            SectionTitle(title: title, glyph: glyph)
+        }
+        ScrollView(height: 0, grow: 1, chain: false, elastic: motion && bar.max_y > 0,
+                   offset_y: bar.y, on_metrics: { (m) => bar = m; }) {
+            bars {
+                if (bar.max_y > 0) {
+                    ScrollBar(metrics: bar, thickness: 4, track_color: clear(),
+                              thumb_color: tone(dark, 0x465671, 0xC1D0E7), on_seek: { (y) => bar.y = y; })
+                }
+            }
+            node {
+                layout(width: .fill, pad_x: compact ? 6 : 10)
+                linear(axis: .vertical, cross: .stretch)
+                children()
+            }
+        }
+    }
+}
+
+enum PreferenceDialog { none, shortcuts, logs, hooks, hotspot, lan_notices, core_updates, conflicts, restart, install, mcp }
+
+@View PreferenceLink {
+    @Context dark: Bool = true
+    let glyph: fc::Glyph
+    let title: String
+    let note: String
+    let topic: String = ""
+    let button: String
+    @Event open: () -> Void
+    PreferenceRow(glyph: glyph, title: title, note: note, topic: topic) {
+        Action(width: 104, height: 32, normal: tone(dark, 0x253B60, 0xE7F0FF),
+               hover: tone(dark, 0x314D79, 0xD9E9FF), run: { open(); }) {
+            Label(value: button, color: blue(dark), size: 13, weight: 500)
+            Icon(glyph: fc::Glyph::right, color: blue(dark), size: 14)
+        }
+    }
+}
+
+@View TimeoutPreference {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let value: Int
+    @Event commit: (Int) -> Void
+    @State editing: Bool = false
+    @State draft: String = ""
+    PreferenceRow(glyph: fc::Glyph::flask, title: fc::tr(lang, "settings.timeout"),
+                  note: editing ? fc::tr(lang, "settings.timeout.range") : fc::tr(lang, "settings.timeout.hint")) {
+        Row(width: 104, gap: 7) {
+            Column(grow: 1) {
+                TextField(value: editing ? draft : std::to_string(value), clearable: false, select_on_focus: true,
+                          background_color: tone(dark, 0x111927, 0xF5F8FD),
+                          border_color: editing && !fc::parse_test_timeout(draft) ?
+                                        tone(dark, 0xFFAC82, 0xBC4727) : line_color(dark),
+                          on_focus: { draft = std::to_string(value); editing = true; },
+                          on_change: { (v) => draft = v; },
+                          on_blur: {
+                              const int n = fc::parse_test_timeout(draft);
+                              if (editing && n && n != value) commit(n);
+                              editing = false;
+                          },
+                          on_submit: { (v) =>
+                              const int n = fc::parse_test_timeout(v);
+                              if (n && n != value) commit(n);
+                              draft = std::to_string(n ? n : value);
+                          })
+            }
+            Label(value: "ms", size: 13, color: sub(dark))
+        }
+    }
+}
+
+@View ToolPreferences {
+    @Context lang: fc::Language = fc::Language::zh
+    let prefs: fc::Preferences
+    @Event change: (fc::Preferences) -> Void
+    @Event open: (PreferenceDialog) -> Void
+
+    Column(width: .fill) {
+        PreferenceLink(glyph: fc::Glyph::swap, title: fc::tr(lang, "settings.shortcuts"), note: fc::tr(lang, "settings.shortcuts.hint"),
+                       button: fc::tr(lang, "settings.shortcuts.button"), open: { open(PreferenceDialog::shortcuts); })
+        Hairline()
+        TimeoutPreference(value: prefs.test_timeout_ms, commit: { (n) => change(fc::set_test_timeout(prefs, n)); })
+        Hairline()
+        PreferenceLink(glyph: fc::Glyph::file, title: fc::tr(lang, "settings.log"), note: fc::tr(lang, "settings.log.hint"),
+                       button: fc::tr(lang, "settings.log.button"), open: { open(PreferenceDialog::logs); })
+        Hairline()
+    }
+}
+
+@View MotionPreferences {
+    @Event restart: () -> Void
+    @Context lang: fc::Language = fc::Language::zh
+    let prefs: fc::Preferences
+    let active_renderer: fc::Renderer
+    let compact: Bool
+    let control: Float
+    @Event change: (fc::Preferences) -> Void
+
+    Column(width: .fill) {
+        PreferenceToggle(glyph: fc::Glyph::pulse, title: fc::tr(lang, "settings.motion"), note: fc::tr(lang, "settings.motion.hint"),
+                         checked: prefs.animations, toggle: { change(fc::set_animations(prefs, !prefs.animations)); })
+        Hairline()
+        PreferenceRow(glyph: fc::Glyph::logs, title: fc::tr(lang, "settings.log.style"),
+                      note: prefs.animations ? fc::tr(lang, "settings.log.style.on") : fc::tr(lang, "settings.log.style.off")) {
+            node {
+                input(enabled: prefs.animations)
+                hit_test(policy: prefs.animations ? .passthrough : .none)
+                layer(opacity: prefs.animations ? 1.f : .55f)
+                OptionPicker(items: fc::log_style_names(lang), wide: control,
+                             selected: fc::log_style_name(lang, prefs.animations ? prefs.log_style : fc::LogStyle::off),
+                             choose: { (i) => if (prefs.animations) change(fc::set_log_style(prefs, static_cast<fc::LogStyle>(i))); })
+            }
+        }
+        Hairline()
+        PreferenceRow(glyph: fc::Glyph::chip, title: fc::tr(lang, "settings.renderer"), topic: "renderer",
+                      note: renderer_status(lang, active_renderer, prefs.renderer, compact)) {
+            Tooltip(text: fc::renderer_note(active_renderer, prefs.renderer, lang)) {
+                PreferenceTabs(items: std::vector<std::string>{fc::tr(lang, "settings.render.cpu"), "Vulkan", "Metal"},
+                               selected: int(prefs.renderer), disabled: fc::metal_available ? -1 : int(fc::Renderer::metal),
+                               wide: std::max(control, 156.f), choose: { (i) =>
+                                   const auto next = fc::set_renderer(prefs, static_cast<fc::Renderer>(i));
+                                   change(next);
+                                   if (next.saved && next.renderer != active_renderer) restart();
+                               })
+            }
+        }
+        Hairline()
+        PreferenceToggle(glyph: fc::Glyph::logo, title: fc::tr(lang, "settings.daffyLoong"), note: "", topic: "daffy_loong",
+                         checked: prefs.daffy_loong, toggle: { change(fc::set_daffy_loong(prefs, !prefs.daffy_loong)); })
+    }
+}
+
+@View SizePreference {
+    @Context lang: fc::Language = fc::Language::zh
+    let prefs: fc::Preferences
+    let control: Float
+    @Event change: (fc::Preferences) -> Void
+    PreferenceRow(glyph: fc::Glyph::type, title: fc::tr(lang, "settings.size"),
+                  note: fc::tf(lang, "settings.size.scale", int(std::round(type_scale(prefs.size) * 100)))) {
+        PreferenceTabs(items: std::vector<std::string>{fc::tr(lang, "settings.size.small"), fc::tr(lang, "settings.size.normal"), fc::tr(lang, "settings.size.large")}, selected: prefs.size, wide: control,
+                       choose: { (i) => change(fc::set_size(prefs, i)); })
+    }
+}
+
+@View DisplayPreferences {
+    @Context lang: fc::Language = fc::Language::zh
+    let prefs: fc::Preferences
+    let options: fc::WindowOptions
+    let active_renderer: fc::Renderer
+    let compact: Bool
+    let control: Float
+    @Event change: (fc::Preferences) -> Void
+    @Event update_window: (fc::WindowOptions) -> Void
+    @Event open: (PreferenceDialog) -> Void
+    PreferenceCard(title: fc::tr(lang, "settings.display"), glyph: fc::Glyph::sliders, compact: compact) {
+        LanguagePreference(prefs: prefs, control: control, change: { (next) => change(next); })
+        Hairline()
+        SizePreference(prefs: prefs, control: control, change: { (next) => change(next); })
+        Hairline()
+        PreferenceRow(glyph: fc::Glyph::panel, title: fc::tr(lang, "settings.sidebar"), note: fc::tr(lang, "settings.sidebar.hint")) {
+            PreferenceTabs(items: std::vector<std::string>{fc::tr(lang, "settings.sidebar.show"), fc::tr(lang, "settings.sidebar.hide")}, selected: options.compact_sidebar ? 1 : 0,
+                           wide: control, choose: { (i) =>
+                               auto next = options;
+                               next.compact_sidebar = i == 1;
+                               update_window(next);
+                           })
+        }
+        Hairline()
+        ToolPreferences(prefs: prefs, change: { (next) => change(next); }, open: { (dialog) => open(dialog); })
+        MotionPreferences(prefs: prefs, active_renderer: active_renderer, compact: compact, control: control,
+                          restart: { open(PreferenceDialog::restart); },
+                          change: { (next) => change(next); })
+    }
+}
+
+// Keep the check and the saved preference together, even when the card scrolls.
+@View UpdatePreference {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let compact: Bool
+    let automatic: Bool
+    @Event toggle: () -> Void
+    @Event install: () -> Void
+    @State status: fc::AppUpdateView = fc::app_updates().view()
+    @State cycle: Int = 0
+    @State turns: Int = 0
+
+    PreferenceRow(glyph: fc::Glyph::info, title: fc::tr(lang, "settings.desktop"),
+                  note: status.configured ? status.summary : status.summary + " · " + fc::tr(lang, "settings.desktop.saved")) {
+        Tooltip(text: fc::tr(lang, status.configured ? "settings.desktop.tooltip" : "appUpdate.disabledHint")) {
+            Action(width: compact ? 52 : 98, height: compact ? 52 : 36, gap: 6, run: { toggle(); }) {
+                if (compact) {
+                    Column(cross: .center, gap: 4) {
+                        Label(value: fc::tr(lang, "settings.automatic"), size: 11, color: sub(dark))
+                        SwitchTrack(checked: automatic)
+                    }
+                } else {
+                    Label(value: fc::tr(lang, "settings.automatic"), size: 12.5, color: sub(dark))
+                    SwitchTrack(checked: automatic)
+                }
+            }
+        }
+        node {
+            timer(restart: cycle, delay_ms: status.busy ? 180 : 900, on_timeout: {
+                const auto next = fc::app_updates().view();
+                if (!next.busy && next.revision != status.revision) {
+                    if (next.error) feedback.error("appUpdate.failed");
+                    else if (next.no_release) feedback.warning("appUpdate.noRelease");
+                    else if (next.cancelled) feedback.warning("appUpdate.cancelled");
+                    else if (next.ready) feedback.success("appUpdate.ready");
+                    else if (next.available) feedback.success("appUpdate.available");
+                    else if (status.busy) feedback.success("appUpdate.current");
+                }
+                if (status != next) status = next;
+                cycle = (cycle + 1) % 100000;
+            })
+            Tooltip(text: status.detail) {
+                Action(width: status.ready ? 138 : compact ? 88 : 104, height: 32, gap: 5,
+                       normal: tone(dark, 0x253B60, 0xE7F0FF), hover: tone(dark, 0x314D79, 0xD9E9FF), run: {
+                    if (!status.configured) { feedback.warning("appUpdate.disabledHint"); return; }
+                    if (status.ready) { install(); return; }
+                    if (!fc::app_updates().request(status.revision)) feedback.warning("notice.busy");
+                    else turns = turns + 1;
+                    status = fc::app_updates().view();
+                    cycle = cycle + 1;
+                }) {
+                    Label(value: status.configured ? status.action : fc::tr(lang, "settings.desktop.info"),
+                          color: status.configured ? blue(dark) : sub(dark), size: 12.5, weight: 500)
+                    if (!compact || !status.ready) {
+                        node {
+                            layout(width: 14, height: 14)
+                            transform(rotation_deg: turns * 360.f, pivot_x: .5, pivot_y: .5)
+                            transition(enabled: motion, rotation_deg: TweenSpec::ease_in_out(.50))
+                            Icon(glyph: !status.configured ? fc::Glyph::info : status.busy ? fc::Glyph::close :
+                                        status.available ? fc::Glyph::down : fc::Glyph::reload,
+                                 color: status.configured ? blue(dark) : sub(dark), size: 14)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View RestartPrompt {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    @Context engine: fc::DesktopCoreView = fc::DesktopCoreView{}
+    @Context kernel_update: fc::CoreView = fc::CoreView{}
+    let install: Bool
+    let renderer: fc::Renderer
+    let unsaved: Bool
+    @Event retired: () -> Void
+    @State closing: Bool = false
+    @State accepted: Bool = false
+    @State release: fc::AppUpdateView = fc::app_updates().view()
+
+    ConfigDialog(max_width: 454, pad: 22, gap: 16, closing: closing, retired: {
+        if (accepted) {
+            const auto current = fc::desktop_core().view(lang);
+            const auto package = install ? fc::app_updates().package(release.revision) : nullptr;
+            if (unsaved) feedback.warning("maintenance.unsaved");
+            else if (install && fc::setup_network_busy()) feedback.warning("maintenance.setupBlocked");
+            else if (current.busy || current.running || current.can_stop || fc::desktop_updates().view().busy)
+                feedback.warning("maintenance.stopCore");
+            else if ((install && !package) || !fc::begin_relaunch(package))
+                feedback.error(install ? "maintenance.setupFailed" : "maintenance.restartError");
+            else if (install) {
+                fc::setup_modal(true);
+                feedback.success("maintenance.setupPreparing");
+            }
+            else feedback.success("maintenance.preparing");
+        }
+        retired();
+    }) {
+        header {
+            SectionTitle(title: fc::tr(lang, install ? "maintenance.installTitle" : "maintenance.restartTitle"), glyph: fc::Glyph::reload)
+        }
+        node {
+            layout(width: .fill)
+            text(content: install ? fc::tf(lang, "maintenance.installBody", release.latest) :
+                          fc::tf(lang, "maintenance.restartBody", fc::renderer_name(lang, renderer)),
+                 size: 14 * font_scale, wrap: .word, color: ink(dark))
+        }
+        node {
+            layout(width: .fill, pad_x: 13, pad_y: 10)
+            paint(color: tone(dark, 0x202F46, 0xEFF5FF), radius: 9)
+            text(content: fc::tr(lang, unsaved ? "maintenance.unsaved" :
+                          install && fc::setup_network_busy() ? "maintenance.setupBlocked" :
+                          engine.busy || engine.running || engine.can_stop || kernel_update.busy ? "maintenance.stopCore" :
+                          install ? "maintenance.setupHint" : "maintenance.laterHint"),
+                 size: 12.5 * font_scale, wrap: .word, color: tone(dark, 0xA6CBFF, 0x295DAB))
+        }
+        footer {
+            Row(width: .fill, gap: 10) {
+                Spacer()
+                CoreButton(title: fc::tr(lang, "maintenance.later"), glyph: fc::Glyph::close, wide: 98,
+                           run: { closing = true; })
+                CoreButton(title: fc::tr(lang, install ? "appUpdate.install" : "maintenance.now"),
+                           glyph: fc::Glyph::reload, primary: true, wide: 158,
+                           enabled: !unsaved && !engine.busy && !engine.running && !engine.can_stop && !kernel_update.busy &&
+                                    (!install || !fc::setup_network_busy()),
+                           run: { accepted = true; closing = true; })
+            }
+        }
+    }
+}
+
+func startup_note(error: fc::AutostartError) -> String {
+    if (error == fc::AutostartError::approval_required) return "maintenance.loginApproval";
+    if (error == fc::AutostartError::unsupported) return "maintenance.loginUnsupported";
+    if (error == fc::AutostartError::conflict) return "maintenance.conflict";
+    if (error == fc::AutostartError::disabled) return "maintenance.disabled";
+    if (error == fc::AutostartError::invalid_path) return "maintenance.path";
+    if (error == fc::AutostartError::denied) return "maintenance.denied";
+    if (error == fc::AutostartError::failed) return "maintenance.startError";
+    return "settings.autostart.hint";
+}
+
+@View PendingLoginPreference {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Event change: (fc::AutostartState) -> Void
+    @State cycle: Int = 0
+    PreferenceRow(glyph: fc::Glyph::monitor, title: fc::tr(lang, "settings.autostart"),
+                  note: fc::tr(lang, "maintenance.loginApproval")) {
+        node {
+            // macOS approves the item outside the app. Only poll while pending.
+            timer(restart: cycle, delay_ms: 1200, on_timeout: {
+                const auto next = fc::read_autostart();
+                if (next.error == fc::AutostartError::approval_required) cycle = (cycle + 1) % 100000;
+                else {
+                    change(next);
+                    if (next.enabled) feedback.success("maintenance.startOn");
+                }
+            })
+            Action(width: 102, height: 32, gap: 4, normal: tone(dark, 0x253B60, 0xE7F0FF),
+                   hover: tone(dark, 0x314D79, 0xD9E9FF), run: { fc::open_login_items(); }) {
+                Label(value: fc::tr(lang, "maintenance.loginItems"), color: blue(dark), size: 12.5, weight: 500)
+                Icon(glyph: fc::Glyph::right, size: 14, color: blue(dark))
+            }
+        }
+        Tooltip(text: fc::tr(lang, "maintenance.loginCancel")) {
+            Action(width: 28, height: 32, run: {
+                const auto next = fc::set_autostart(false);
+                change(next);
+                if (next.error == fc::AutostartError::none) feedback.success("maintenance.startOff");
+                else feedback.error("maintenance.startError");
+            }) {
+                Icon(glyph: fc::Glyph::close, size: 15, color: sub(dark))
+            }
+        }
+    }
+}
+
+@View ReloadPreference {
+    @Event reload: () -> Bool
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    @State turns: Int = 0
+    PreferenceRow(glyph: fc::Glyph::reload, title: fc::tr(lang, "settings.reload"), note: fc::tr(lang, "settings.reload.hint")) {
+        // A local read can still be followed by asynchronous core validation.
+        // Only the owner of the operation can announce success in the title bar.
+        Action(width: 104, height: 32, gap: 5, normal: tone(dark, 0x253B60, 0xE7F0FF),
+               hover: tone(dark, 0x314D79, 0xD9E9FF), run: { turns = turns + 1; reload(); }) {
+            Label(value: fc::tr(lang, "settings.reload.now"), color: blue(dark), size: 13, weight: 500)
+            node {
+                layout(width: 14, height: 14)
+                transform(rotation_deg: turns * 360.f, pivot_x: .5, pivot_y: .5)
+                transition(enabled: motion, rotation_deg: TweenSpec::ease_in_out(.48))
+                Icon(glyph: fc::Glyph::reload, size: 14, color: blue(dark))
+            }
+        }
+    }
+}
+
+enum NetworkAction { refresh, hotspot, enable_smart, enable_strict, disable_guard, repair_lock, repair_dns }
+
+func network_prompt_key(action: NetworkAction) -> String {
+    if (action == NetworkAction::enable_smart) return "settings.guard.smart";
+    if (action == NetworkAction::enable_strict) return "settings.guard.strict";
+    if (action == NetworkAction::disable_guard) return "settings.guard.disable";
+    if (action == NetworkAction::repair_lock) return "settings.guard.unlock";
+    return "settings.guard.flush";
+}
+
+@View NetworkPrompt {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let action: NetworkAction
+    let busy: Bool
+    @Event confirmed: (NetworkAction) -> Void
+    @Event retired: () -> Void
+    @State closing: Bool = false
+    @State accepted: Bool = false
+
+    // Capture the exact action shown. A later state change must never invert a toggle.
+    ConfigDialog(max_width: 462, gap: 16, closing: closing, retired: {
+        if (accepted) confirmed(action);
+        retired();
+    }) {
+        header {
+            SectionTitle(title: fc::tr(lang, network_prompt_key(action) + ".title"),
+                         glyph: action == NetworkAction::repair_dns ? fc::Glyph::globe : fc::Glyph::shield)
+        }
+        node {
+            layout(width: .fill)
+            text(content: fc::tr(lang, network_prompt_key(action) + ".body"),
+                 size: 14 * font_scale, wrap: .word, color: ink(dark))
+        }
+        node {
+            layout(width: .fill, pad_x: 13, pad_y: 10)
+            paint(color: action == NetworkAction::repair_dns ? tone(dark, 0x202F46, 0xEFF5FF) :
+                         tone(dark, 0x493522, 0xFFF2DC), radius: 9)
+            text(content: fc::tr(lang, action == NetworkAction::repair_dns ? "settings.guard.flush.hint" :
+                          action == NetworkAction::disable_guard || action == NetworkAction::repair_lock ?
+                          "settings.guard.unlockedHint" : "settings.guard.enableHint"),
+                 size: 12.5 * font_scale, wrap: .word,
+                 color: action == NetworkAction::repair_dns ? tone(dark, 0xA6CBFF, 0x295DAB) : tone(dark, 0xFFC169, 0xAB6011))
+        }
+        footer {
+            Row(width: .fill, gap: 10) {
+                Spacer()
+                CoreButton(title: fc::tr(lang, "settings.cancel"), glyph: fc::Glyph::close, wide: 98,
+                           run: { closing = true; })
+                CoreButton(title: fc::tr(lang, network_prompt_key(action) + ".confirm"),
+                           glyph: action == NetworkAction::repair_dns ? fc::Glyph::reload : fc::Glyph::shield,
+                           enabled: !busy && !closing, primary: true, wide: 180,
+                           run: { accepted = true; closing = true; })
+            }
+        }
+    }
+}
+
+@View GuardModePicker {
+    @Context lang: fc::Language = fc::Language::zh
+    let net: fc::NetworkSettings
+    let prefs: fc::Preferences
+    let compact: Bool
+    @Event change: (fc::Preferences) -> Void
+    PreferenceRow(glyph: fc::Glyph::sliders, title: fc::tr(lang, "settings.guard.mode"),
+                  note: fc::tr(lang, net.protection || net.blocked || net.uncertain ?
+                               "settings.guard.fixed" : "settings.guard.select")) {
+        node {
+            input(enabled: !net.busy && !net.protection && !net.blocked && !net.uncertain)
+            layer(opacity: net.busy || net.protection || net.blocked || net.uncertain ? .60f : 1.f)
+            OptionPicker(items: std::vector<std::string>{fc::tr(lang, "settings.guard.smart"), fc::tr(lang, "settings.guard.strict")},
+                         selected: fc::tr(lang, net.blocked ? "settings.guard.blockedShort" :
+                                          net.uncertain || (net.protection && !net.online) ? "settings.guard.unknownShort" :
+                                          (net.online ? net.active_mode : prefs.protection_mode) == fc::ProtectionMode::strict ?
+                                          "settings.guard.strict" : "settings.guard.smart"), wide: compact ? 116 : 134,
+                         choose: { (i) =>
+                             if (net.busy || net.protection || net.blocked || net.uncertain) return;
+                             change(fc::set_protection_mode(prefs, i == 1 ? fc::ProtectionMode::strict : fc::ProtectionMode::smart));
+                         })
+        }
+    }
+}
+
+@View GuardPreferences {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    let net: fc::NetworkSettings
+    let prefs: fc::Preferences
+    let compact: Bool
+    @Event change: (fc::Preferences) -> Void
+    @Event network_action: (NetworkAction) -> Void
+    @State prompt: NetworkAction = .refresh
+    Column(width: .fill) {
+        PreferenceRow(glyph: fc::Glyph::shield, title: fc::tr(lang, "settings.protection"),
+                      topic: "protection", note: net.protection_note(lang)) {
+            Action(width: 38, height: 36, run: {
+                if (net.busy) return;
+                if (net.uncertain) { feedback.warning("settings.guard.uncertain"); return; }
+                if (net.protection || net.blocked) prompt = NetworkAction::disable_guard;
+                else if (!net.tun && !fc::home_proxy().active()) feedback.warning("settings.guard.needTun");
+                else prompt = prefs.protection_mode == fc::ProtectionMode::strict ?
+                              NetworkAction::enable_strict : NetworkAction::enable_smart;
+            }) {
+                SwitchTrack(checked: net.online || net.blocked)
+            }
+        }
+        Hairline()
+        GuardModePicker(net: net, prefs: prefs, compact: compact, change: { (next) => change(next); })
+        Hairline()
+        PreferenceLink(glyph: fc::Glyph::restore, title: fc::tr(lang, "settings.guard.unlock"),
+                       note: fc::tr(lang, "settings.guard.unlock.note"), button: fc::tr(lang, "settings.guard.unlock.confirm"),
+                       open: { if (!net.busy) prompt = NetworkAction::repair_lock; })
+        Hairline()
+        PreferenceLink(glyph: fc::Glyph::globe, title: fc::tr(lang, "settings.guard.flush"),
+                       note: fc::tr(lang, "settings.guard.flush.note"), button: fc::tr(lang, "settings.guard.flush.confirm"),
+                       open: { if (!net.busy) prompt = NetworkAction::repair_dns; })
+        Hairline()
+        if (prompt != NetworkAction::refresh) {
+            NetworkPrompt(action: prompt, busy: net.busy,
+                          confirmed: { (action) => network_action(action); },
+                          retired: { prompt = NetworkAction::refresh; })
+        }
+    }
+}
+
+@View NetworkPreferences {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let net: fc::NetworkSettings
+    let prefs: fc::Preferences
+    let compact: Bool
+    @Event change: (fc::Preferences) -> Void
+    @Event network_action: (NetworkAction) -> Void
+    @Event configure: (PreferenceDialog) -> Void
+    Column(width: .fill) {
+        if (net.protection_supported) {
+            GuardPreferences(net: net, prefs: prefs, compact: compact, change: { (next) => change(next); },
+                             network_action: { (action) => network_action(action); })
+        }
+        if (net.hotspot_supported) {
+            PreferenceRow(glyph: fc::Glyph::signal, title: fc::tr(lang, "settings.hotspot"),
+                          topic: "hotspot", note: net.hotspot_note(lang)) {
+                Tooltip(text: fc::tr(lang, "settings.hotspot.tooltip")) {
+                    Action(width: compact || net.cleanup_pending ? 34 : 94, height: 32, gap: 5, normal: tone(dark, 0x253B60, 0xE7F0FF),
+                           hover: tone(dark, 0x314D79, 0xD9E9FF), run: { configure(PreferenceDialog::hotspot); }) {
+                        Icon(glyph: fc::Glyph::gear, size: 16, color: blue(dark))
+                        if (!compact && !net.cleanup_pending) {
+                            Label(value: fc::tr(lang, "settings.hotspot.button"), size: 13, weight: 500, color: blue(dark))
+                        }
+                    }
+                }
+                if (net.cleanup_pending) {
+                    Action(width: 88, height: 32, normal: tone(dark, 0x493522, 0xFFF2DC),
+                           run: { if (!net.busy && net.cleanup_pending) network_action(NetworkAction::hotspot); }) {
+                        Label(value: fc::tr(lang, "settings.hotspot.retry"), size: 13, weight: 500, color: tone(dark, 0xFFC169, 0xAB6011))
+                    }
+                } else {
+                    Action(width: 38, height: 36, run: { if (!net.busy) network_action(NetworkAction::hotspot); }) {
+                        SwitchTrack(checked: net.sharing)
+                    }
+                }
+            }
+            Hairline()
+        }
+        NetworkDetailsLinks(prefs: prefs, configure: { (dialog) => configure(dialog); })
+    }
+}
+
+@View NetworkDetailsLinks {
+    @Context lang: fc::Language = fc::Language::zh
+    let prefs: fc::Preferences
+    @Event configure: (PreferenceDialog) -> Void
+    Column(width: .fill) {
+        PreferenceLink(glyph: fc::Glyph::pulse, title: fc::tr(lang, "conflict.title"),
+                       note: fc::tr(lang, "conflict.pref"), button: fc::tr(lang, "conflict.details"),
+                       open: { configure(PreferenceDialog::conflicts); })
+        Hairline()
+        PreferenceLink(glyph: fc::Glyph::connections, title: fc::tr(lang, "settings.lan"),
+                       note: prefs.lan_join_notice ? (prefs.lan_leave_notice ? fc::tr(lang, "settings.lan.both") : fc::tr(lang, "settings.lan.join")) :
+                                                     (prefs.lan_leave_notice ? fc::tr(lang, "settings.lan.leave") : fc::tr(lang, "settings.lan.off")),
+                       button: fc::tr(lang, "settings.lan.button"), open: { configure(PreferenceDialog::lan_notices); })
+        if (fc::mcp_supported) {
+            Hairline()
+            PreferenceLink(glyph: fc::Glyph::chip, title: fc::tr(lang, "mcpSettings.title"),
+                           note: fc::tr(lang, "mcpSettings.pref"), button: fc::tr(lang, "mcpSettings.manage"),
+                           open: { configure(PreferenceDialog::mcp); })
+        }
+    }
+}
+
+@View DirectoryPreference {
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @State directory_error: Bool = false
+    PreferenceRow(glyph: fc::Glyph::file, title: fc::tr(lang, "settings.directory"), note: directory_error ? fc::tr(lang, "settings.directory.error") : fc::tr(lang, "settings.directory.hint")) {
+        Action(width: 104, height: 32, normal: tone(dark, 0x253B60, 0xE7F0FF),
+               hover: tone(dark, 0x314D79, 0xD9E9FF), run: {
+                   directory_error = !fc::open_data_directory();
+                   if (directory_error) feedback.error("notice.open_failed");
+               }) {
+            Label(value: fc::tr(lang, "settings.directory.open"), color: blue(dark), size: 13, weight: 500)
+            Icon(glyph: fc::Glyph::right, color: blue(dark), size: 14)
+        }
+    }
+}
+
+@View MaintenancePreferences {
+    @Event reload: () -> Bool
+    @Context lang: fc::Language = fc::Language::zh
+    @Context kernel_update: fc::CoreView = fc::CoreView{}
+    let prefs: fc::Preferences
+    let compact: Bool
+    @Event change: (fc::Preferences) -> Void
+    @Event open: (PreferenceDialog) -> Void
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @State startup: fc::AutostartState = fc::read_autostart()
+
+    Column(width: .fill) {
+        if (startup.error == fc::AutostartError::approval_required) {
+            PendingLoginPreference(change: { (next) => startup = next; })
+        } else {
+            PreferenceToggle(glyph: fc::Glyph::monitor, title: fc::tr(lang, "settings.autostart"), note: fc::tr(lang, startup_note(startup.error)),
+                             checked: startup.enabled, toggle: {
+                                 const auto next = fc::set_autostart(!startup.enabled);
+                                 startup = next;
+                                 if (next.error == fc::AutostartError::approval_required) feedback.warning(startup_note(next.error));
+                                 else if (next.error != fc::AutostartError::none) feedback.error(startup_note(next.error));
+                                 else feedback.success(next.enabled ? "maintenance.startOn" : "maintenance.startOff");
+                             })
+        }
+        Hairline()
+        PreferenceLink(glyph: fc::Glyph::connections, title: fc::tr(lang, "settings.hooks"), topic: "hooks", note: fc::tr(lang, "settings.hooks.hint"),
+                       button: fc::tr(lang, "settings.hooks.button"), open: { open(PreferenceDialog::hooks); })
+        Hairline()
+        UpdatePreference(compact: compact, automatic: prefs.auto_update, install: { open(PreferenceDialog::install); },
+                         toggle: { change(fc::set_auto_update(prefs, !prefs.auto_update)); })
+        Hairline()
+        PreferenceLink(glyph: fc::Glyph::chip, title: fc::tr(lang, "settings.core"), note: kernel_update.summary,
+                       button: fc::tr(lang, "settings.core.button"), open: { open(PreferenceDialog::core_updates); })
+        Hairline()
+        DirectoryPreference()
+        Hairline()
+        ReloadPreference(reload: { startup = fc::read_autostart(); return reload(); })
+    }
+}
+
+@View WindowPreferences {
+    @Event reload: () -> Bool
+    @Context lang: fc::Language = fc::Language::zh
+    let network: fc::NetworkSettings
+    @Event network_action: (NetworkAction) -> Void
+    let prefs: fc::Preferences
+    let options: fc::WindowOptions
+    let wide: Float
+    let control: Float
+    @Event change: (fc::Preferences) -> Void
+    @Event update_window: (fc::WindowOptions) -> Void
+    @Event open: (PreferenceDialog) -> Void
+    PreferenceCard(title: fc::tr(lang, "settings.window"), glyph: fc::Glyph::gear, compact: wide < 760) {
+        PreferenceRow(glyph: fc::Glyph::close, title: fc::tr(lang, "settings.close"), note: wide < 760 ? fc::tr(lang, "settings.close.short") : fc::tr(lang, "settings.close.hint")) {
+            OptionPicker(items: std::vector<std::string>{fc::tr(lang, "settings.close.exit"), fc::tr(lang, "settings.close.tray")}, wide: control,
+                         selected: prefs.close_to_tray ? fc::tr(lang, "settings.close.tray") : fc::tr(lang, "settings.close.exit"),
+                         choose: { (i) => change(fc::set_close_to_tray(prefs, i == 1)); })
+        }
+        Hairline()
+        PreferenceToggle(glyph: fc::Glyph::maximize, title: fc::tr(lang, "settings.pin"), note: fc::tr(lang, "settings.pin.hint"),
+                         checked: options.pinned, toggle: {
+                             auto next = options;
+                             next.pinned = !next.pinned;
+                             update_window(next);
+                         })
+        Hairline()
+        NetworkPreferences(net: network, prefs: prefs, compact: wide < 760,
+                           network_action: { (action) => network_action(action); }, configure: { (kind) => open(kind); },
+                           change: { (next) => change(next); })
+        Hairline()
+        MaintenancePreferences(prefs: prefs, reload: { return reload(); }, compact: wide < 820,
+                               change: { (next) => change(next); }, open: { (kind) => open(kind); })
+    }
+}
+
+@View NetworkSettingsDialog {
+    let dialog: PreferenceDialog
+    let network: fc::NetworkSettings
+    let prefs: fc::Preferences
+    @Event change: (fc::Preferences) -> Void
+    @Event retired: () -> Void
+    if (dialog == PreferenceDialog::hotspot) {
+        HotspotSettings(net: network, retired: { retired(); })
+    } else if (dialog == PreferenceDialog::core_updates) {
+        CoreSettings(prefs: prefs, change: { (next) => change(next); }, retired: { retired(); })
+    } else if (dialog == PreferenceDialog::conflicts) {
+        ConflictDialog(retired: { retired(); })
+    } else if (dialog == PreferenceDialog::mcp && fc::mcp_supported) {
+        McpSettings(retired: { retired(); })
+    } else if (dialog == PreferenceDialog::lan_notices) {
+        LanNoticeSettings(prefs: prefs, change: { (next) => change(next); }, retired: { retired(); })
+    }
+}
+
+@View PreferencesPage {
+    let unsaved: Bool
+    @Event reload: () -> Bool
+    @Context lang: fc::Language = fc::Language::zh
+    let network: fc::NetworkSettings
+    @Event network_action: (NetworkAction) -> Void
+    @Context dark: Bool = true
+    let prefs: fc::Preferences
+    let options: fc::WindowOptions
+    let active_renderer: fc::Renderer
+    let wide: Float
+    @Event change: (fc::Preferences) -> Void
+    @Event update_window: (fc::WindowOptions) -> Void
+    @Event clear_logs: () -> Void
+    @State dialog: PreferenceDialog = .none
+    @State form_id: Int = 0
+
+    node {
+        layout(width: .fill, height: .fill)
+        linear(axis: .vertical, gap: tight(window) ? 11 : 15, cross: .stretch)
+        Pane(width: .fill, height: tight(window) ? 160.f : 198.f + std::max(0.f, window.height() - 760.f) * .36f,
+             grow: 0, inner: wide < 760 ? 12 : 18) {
+            Row(width: .fill, height: 30) {
+                SectionTitle(title: fc::tr(lang, "settings.theme"), glyph: fc::Glyph::palette)
+                Spacer()
+                if (!prefs.saved) { Label(value: fc::tr(lang, "settings.saveFailed"), size: 13, color: tone(dark, 0xFF9673, 0xBB4625)) }
+            }
+            Spacer(height: tight(window) ? 8 : 12)
+            ThemePicker(prefs: prefs, change: { (next) => change(next); })
+        }
+        Row(width: .fill, height: 0, grow: 1, gap: tight(window) ? 11 : 15, cross: .stretch) {
+            DisplayPreferences(prefs: prefs, active_renderer: active_renderer, options: options,
+                               open: { (next) => form_id = form_id + 1; dialog = next; },
+                               compact: wide < 760, control: preference_width(wide),
+                               change: { (next) => change(next); }, update_window: { (next) => update_window(next); })
+            WindowPreferences(prefs: prefs, options: options, network: network, reload: { return reload(); },
+                              network_action: { (action) => network_action(action); },
+                              open: { (next) => form_id = form_id + 1; dialog = next; },
+                              wide: wide, control: preference_width(wide),
+                              change: { (next) => change(next); }, update_window: { (next) => update_window(next); })
+        }
+        if (dialog != PreferenceDialog::none) {
+            for (ticket in std::array{form_id}) key(ticket) {
+                if (dialog == PreferenceDialog::restart || dialog == PreferenceDialog::install) {
+                    RestartPrompt(install: dialog == PreferenceDialog::install, renderer: prefs.renderer,
+                                  unsaved: unsaved, retired: { dialog = PreferenceDialog::none; })
+                } else if (dialog == PreferenceDialog::shortcuts) {
+                    ShortcutSettings(retired: { dialog = PreferenceDialog::none; })
+                } else if (dialog == PreferenceDialog::logs) {
+                    LogSettings(cleared: { clear_logs(); }, retired: { dialog = PreferenceDialog::none; })
+                } else if (dialog == PreferenceDialog::hooks) {
+                    HookSettings(retired: { dialog = PreferenceDialog::none; })
+                } else {
+                    NetworkSettingsDialog(dialog: dialog, network: network, prefs: prefs,
+                                          change: { (next) => change(next); }, retired: { dialog = PreferenceDialog::none; })
+                }
+            }
+        }
+    }
+}

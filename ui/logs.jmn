@@ -1,0 +1,403 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "routes.jmn"
+import "log_controls.jmn"
+import "config_dialog.jmn"
+import cpp "log_motion.h"
+import cpp "log_style.h"
+
+@View LogBadge {
+    @Context dark: Bool = true
+    let item: fc::LogRecord
+    node {
+        layout(width: 58, height: 22)
+        stack(h: .center, v: .center)
+        paint(radius: 6, color: item.level == fc::LogLevel::error ? tone(dark, 0x442630, 0xFFEBEB) :
+                                item.level == fc::LogLevel::warning ? tone(dark, 0x40321E, 0xFFF1D7) :
+                                item.level == fc::LogLevel::debug ? tone(dark, 0x332B51, 0xF1ECFF) :
+                                tone(dark, 0x21395B, 0xE8F1FF))
+        Label(value: item.code(), color: log_color(dark, int(item.level) + 1),
+              size: 12, weight: 600, family: "Consolas")
+    }
+}
+
+@View LogColumns {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let compact: Bool
+    node {
+        layout(width: .fill, height: 33, pad_x: 12)
+        linear(axis: .horizontal, cross: .center)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x202B3E, 0xF0F4FA)), radius: 7)
+        Row(width: compact ? 82 : 100) { Label(value: fc::tr(lang, "logs.time"), size: 12.5, color: sub(dark)) }
+        Row(width: compact ? 72 : 86) { Label(value: fc::tr(lang, "logs.level"), size: 12.5, color: sub(dark)) }
+        Row(width: compact ? 65 : 80) { Label(value: fc::tr(lang, "logs.source"), size: 12.5, color: sub(dark)) }
+        Label(value: fc::tr(lang, "logs.message"), size: 12.5, color: sub(dark))
+    }
+}
+
+@View LogLine {
+    @Context daffy_background: Bool = false
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let item: fc::LogRecord
+    let compact: Bool
+    let tall: Float
+    let arrow_shift: Float
+    @Event inspect: () -> Void
+    Action(width: .fill, height: tall - 4, pad_x: 12, gap: 0, start: true, radius: 9,
+           normal: glass_fill(dark, daffy_background, tone(dark, 0x1D2738, 0xF5F8FC)), run: { inspect(); }) {
+        Row(width: compact ? 82 : 100) {
+            Label(value: item.time, size: 13, family: "Consolas", color: sub(dark))
+        }
+        Row(width: compact ? 72 : 86) { LogBadge(item: item) }
+        Row(width: compact ? 65 : 80) { Label(value: fc::source_label(lang, item.source), size: 13, color: sub(dark), weight: 500) }
+        Column(grow: 1, cross: .start) {
+            Label(value: item.text(lang), size: 13.5)
+        }
+        Spacer(width: 7)
+        node {
+            layout(width: 14, height: 14)
+            transform(translate_x: arrow_shift)
+            Icon(glyph: fc::Glyph::right, size: 14, color: tone(dark, 0x73849F, 0x8392AE))
+        }
+    }
+}
+
+func log_thumb(metrics: ScrollMetrics, wheel: fc::LogWheel, sample: Float, motion: Bool) -> ScrollMetrics {
+    auto thumb = metrics;
+    thumb.y = std::max(0.f, wheel.range - wheel.distance(sample, motion) * wheel.tall);
+    return thumb;
+}
+
+@View LogViewport {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let style: fc::LogStyle
+    let entries: List<fc::LogRecord>
+    let wheel: fc::LogWheel
+    let compact: Bool
+    @Event update: (fc::LogWheel) -> Void
+    @Event inspect: (fc::LogRecord) -> Void
+    @State bar: ScrollMetrics
+    @State sample: Float = -1
+    @State log_right: Float = 1
+    @State log_side: Float = 1
+
+    // The native track takes wheel input. Its fixed overlay projects just
+    // the visible rows, so discrete wheel steps never jump the text first.
+    ScrollView(height: .fill, chain: false, offset_y: wheel.offset(),
+               on_scroll: { (x,y) => update(wheel.seek(y)); },
+               on_metrics: { (m) => bar = m; }) {
+        bars {
+            node {
+                layout(width: .fill, height: .fill, pad_right: 8)
+                stack(h: .stretch, v: .start)
+                // The style changes independently of the scroll position, even during a pause.
+                node {
+                    layout(overlay: true, width: style == fc::LogStyle::center ? 1.f : 201.f,
+                           height: style == fc::LogStyle::side ? 201.f : 1.f,
+                           on_resize: { (w,h) => log_right = (w - 1.f) / 200.f; log_side = (h - 1.f) / 200.f; })
+                    transition(enabled: motion, width: TweenSpec::ease_in_out(.28), height: TweenSpec::ease_in_out(.28))
+                    hit_test(policy: .none)
+                }
+                // A new head must commit even when the range is unchanged (short lists or 500 entries).
+                for (head in std::array{wheel.head}) key(head) {
+                    node {
+                        layout(overlay: true, width: 1, height: .fill,
+                               on_resize: { (w,h) => update(wheel.sync(entries, h, wheel.tall)); })
+                        hit_test(policy: .none)
+                    }
+                }
+                node {
+                    layout(overlay: true, width: wheel.width(), height: 1, on_resize: { (w,h) => sample = w; })
+                    transition(enabled: motion && !wheel.direct, width: SpringSpec{680.f, 52.f})
+                    hit_test(policy: .none)
+                }
+                for (pose in wheel.visible(entries, sample, motion, bar.viewport_width - 8.f, log_side)) key(pose.entry.id) {
+                    node {
+                        layout(width: .fill, height: wheel.tall, margin_right: pose.trim)
+                        stack(h: .stretch, v: .center)
+                        transform(translate_x: pose.x, translate_y: pose.y, scale_x: pose.sx, scale_y: pose.sy,
+                                  pivot_x: .5f + .5f * log_right, pivot_y: .5)
+                        layer(opacity: pose.opacity)
+                        // Keep the arrow's center 12 + 7 DIP from the right edge as the row narrows.
+                        LogLine(item: pose.entry, compact: compact, tall: wheel.tall,
+                                arrow_shift: 19.f * log_right * (1.f - 1.f / pose.sx),
+                                inspect: { inspect(pose.entry); })
+                    }
+                }
+            }
+            ScrollBar(metrics: log_thumb(bar, wheel, sample, motion), thickness: 5, track_color: clear(),
+                      thumb_color: tone(dark, 0x465671, 0xC1D0E7), on_seek: { (y) => update(wheel.seek(y, true)); })
+        }
+        Spacer(height: float(entries.size()) * wheel.tall, grow: 0)
+    }
+}
+
+@View LogDialog {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let item: fc::LogRecord
+    let clearing: Bool
+    @Event close: (Bool) -> Void
+    @State closing: Bool = false
+    @State confirmed: Bool = false
+    ConfigDialog(max_width: clearing ? 432 : 550, closing: closing, retired: { close(confirmed); }) {
+        header {
+            SectionTitle(title: clearing ? fc::tr(lang, "logs.clear_title") : fc::tr(lang, "logs.details"),
+                         glyph: clearing ? fc::Glyph::trash : fc::Glyph::logs)
+        }
+        if (clearing) {
+            Label(value: fc::tr(lang, "logs.confirm"), size: 13, color: sub(dark))
+        } else {
+            Row(width: .fill, gap: 12) {
+                LogBadge(item: item)
+                Label(value: fc::source_label(lang, item.source), size: 13, weight: 500)
+                Spacer()
+                Label(value: item.date + "  " + item.time, family: "Consolas", size: 13, color: sub(dark))
+            }
+            TextArea(value: item.text(lang), readonly: true, height: 96, size: 14 * font_scale,
+                     background_color: tone(dark, 0x111927, 0xF5F8FD), border_color: line_color(dark), text_color: ink(dark))
+        }
+        footer {
+            Row(width: .fill, height: 34, gap: 10) {
+                Spacer()
+                Action(width: 74, height: 32, normal: tone(dark, 0x273348, 0xEDF2F9), run: { closing = true; }) {
+                    Label(value: clearing ? fc::tr(lang, "logs.cancel") : fc::tr(lang, "logs.close"), size: 13)
+                }
+                if (clearing) {
+                    Action(width: 86, height: 32, normal: fc::rgb(0xCF4047), hover: fc::rgb(0xDF5359),
+                           run: { confirmed = true; closing = true; }) {
+                        Label(value: fc::tr(lang, "logs.clear_action"), color: fc::rgb(0xFFFFFF), size: 13, weight: 600)
+                    }
+                } else {
+                    LogCopy(title: fc::tr(lang, "logs.copy_one"), content: { return item.line(lang); })
+                }
+            }
+        }
+    }
+}
+
+@View LogFooter {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let filtered: Bool
+    let count: Int
+    let total: Int
+    let cursor: fc::LogWheel
+    @Event latest: () -> Void
+    @Event reset: () -> Void
+    Column(width: .fill) {
+        Hairline()
+        Spacer(height: tight(window) ? 6 : 10)
+        Row(width: .fill, height: 22, gap: 6) {
+            Icon(glyph: fc::Glyph::info, size: 14)
+            Label(value: fc::tr(lang, "logs.capacity"), color: sub(dark), size: 12)
+            node {
+                input(enabled: cursor.behind > 0)
+                hit_test(policy: cursor.behind > 0 ? .passthrough : .none)
+                layer(opacity: cursor.behind > 0 ? 1.f : 0.f)
+                transform(translate_y: cursor.behind > 0 ? 0.f : 5.f)
+                transition(enabled: motion, opacity: TweenSpec::ease_out(.14), translate_y: TweenSpec::ease_out(.19))
+                Action(height: 22, pad_x: 8, gap: 4, normal: tone(dark, 0x21395B, 0xE8F1FF), run: { latest(); }) {
+                    Icon(glyph: fc::Glyph::down, size: 13, color: blue(dark))
+                    Label(value: cursor.unread ? fc::tf(lang, "logs.new", cursor.unread) : fc::tr(lang, "logs.end"),
+                          color: blue(dark), size: 12, weight: 500)
+                }
+            }
+            Spacer()
+            if (filtered && count > 0) {
+                Action(pad_x: 7, height: 22, run: { reset(); }) {
+                    Label(value: fc::tr(lang, "logs.reset"), color: blue(dark), size: 12)
+                }
+            }
+            Label(value: filtered ? fc::tf(lang, "logs.filtered", count, total) : fc::tf(lang, "logs.total", total),
+                  size: 12.5, color: sub(dark))
+        }
+    }
+}
+
+@View LogList {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let style: fc::LogStyle
+    let entries: List<fc::LogRecord>
+    let tall: Float
+    let compact: Bool
+    let filtered: Bool
+    let paused: Bool
+    let cursor: fc::LogWheel
+    @Event update: (fc::LogWheel) -> Void
+    @Event inspect: (fc::LogRecord) -> Void
+    @Event reset: () -> Void
+
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .stretch, v: .stretch)
+        LogViewport(entries: entries, compact: compact, style: style, motion: motion && style != fc::LogStyle::off,
+                    wheel: cursor.sync(entries, cursor.height, tall),
+                    update: { (next) => update(next); }, inspect: { (item) => inspect(item); })
+        node {
+            layout(width: .fill, height: .fill, visibility: entries.empty() ? .visible : .collapsed)
+            stack(h: .stretch, v: .stretch)
+            Column(height: .fill, width: .fill, main: .center, cross: .center, gap: 10) {
+                Icon(glyph: filtered ? fc::Glyph::search : fc::Glyph::logs, size: 31)
+                Label(value: filtered ? fc::tr(lang, "logs.empty_filter") : fc::tr(lang, "logs.empty"), size: 15, weight: 600)
+                if (filtered) {
+                    Action(height: 30, pad_x: 12, run: { reset(); }) {
+                        Label(value: fc::tr(lang, "logs.reset"), size: 13, color: blue(dark))
+                    }
+                } else {
+                    Label(value: paused ? fc::tr(lang, "logs.resume_tip") : fc::tr(lang, "logs.wait"),
+                          size: 13, color: sub(dark))
+                }
+            }
+        }
+    }
+}
+
+// Keep the old list (including its scroll position) only while it slides out.
+func mounted_log_level(id: Int, current: Int, previous: Int) -> List<Int> {
+    if (id == current || id == previous) return {id};
+    return {};
+}
+
+@View LogPages {
+    @Context motion: Bool = true
+    let style: fc::LogStyle
+    let book: fc::Logbook
+    let entries: List<fc::LogRecord>
+    let filter: fc::LogFilter
+    let compact: Bool
+    let paused: Bool
+    @Event inspect: (fc::LogRecord) -> Void
+    @Event reset: () -> Void
+    @State current: Int = -1
+    @State previous: Int = -1
+    @State revision: Int = 0
+    @State distance: Float = 0
+    @State cursor: fc::LogWheel = fc::LogWheel{}
+    @State leaving: fc::LogWheel = fc::LogWheel{}
+
+    Column(width: .fill, grow: 1) {
+        node {
+            layout(width: .fill, height: 0, grow: 1, on_resize: { (w,h) =>
+                distance = w + 14;
+                if (current < 0) { current = filter.level; previous = filter.level; }
+            })
+            stack(h: .stretch, v: .stretch)
+            clip(enabled: true)
+            // Reverse immediately, but wait for this pair to settle before a third destination.
+            node {
+                timer(enabled: current >= 0 && current != filter.level && (current == previous || previous == filter.level),
+                      delay_ms: 0, on_timeout: {
+                          const auto outgoing = cursor;
+                          cursor = previous == filter.level ? leaving : fc::LogWheel{};
+                          leaving = outgoing;
+                          previous = current;
+                          current = filter.level;
+                          revision = revision + 1;
+                      })
+            }
+            timer(enabled: current != previous, restart: revision, delay_ms: 315, on_timeout: { previous = current; })
+            for (id in std::array{0, 1, 2, 3, 4}) key(id) {
+                node {
+                    layout(width: .fill, height: .fill)
+                    stack(h: .stretch, v: .stretch)
+                    transform(translate_x: id == current ? 0.f : id < current ? -distance : distance)
+                    transition(enabled: motion && current != previous && (id == current || id == previous),
+                               translate_x: TweenSpec::bezier(.30, .18f, .80f, .24f, 1.f))
+                    input(enabled: id == current && current == filter.level)
+                    hit_test(policy: id == current && current == filter.level ? .passthrough : .none)
+                    // Mount the initial selection before the first measurement, including after a search.
+                    for (page in mounted_log_level(id, current < 0 ? filter.level : current, previous)) key(page) {
+                        LogList(entries: page == filter.level ? entries : book.filter(fc::LogFilter{page, filter.source, filter.query}),
+                                style: style, compact: compact, tall: tight(window) ? 39 : 45,
+                                filtered: fc::LogFilter{page, filter.source, filter.query}.active(),
+                                paused: paused, cursor: current < 0 || page == current ? cursor : leaving,
+                                update: { (next) => if (current < 0 || page == current) cursor = next; else leaving = next; },
+                                inspect: { (item) => inspect(item); }, reset: { reset(); })
+                    }
+                }
+            }
+        }
+        LogFooter(filtered: filter.active(), count: int(entries.size()), total: int(book.rows.size()),
+                  cursor: cursor, latest: { cursor = cursor.seek(cursor.range); }, reset: { reset(); })
+    }
+}
+
+@View LogPane {
+    @Context motion: Bool = true
+    let style: fc::LogStyle
+    @Event choose_style: (fc::LogStyle) -> Void
+    let wide: Float
+    let book: fc::Logbook
+    let entries: List<fc::LogRecord>
+    let filter: fc::LogFilter
+    let paused: Bool
+    let pending: Int
+    @Event change: (fc::LogFilter) -> Void
+    @Event toggle: () -> Void
+    @Event erase: () -> Void
+    @State detail: fc::LogRecord = fc::LogRecord{}
+    @State clearing: Bool = false
+    @State form_id: Int = 0
+    @State list_id: Int = 0
+
+    Pane(width: .fill, height: .fill, grow: 0, inner: wide < 715 ? 13 : 18) {
+        LogToolbar(compact: wide < 810, style: style, choose_style: { (choice) => choose_style(choice); },
+                   paused: paused, pending: pending, can_clear: !book.rows.empty() || pending > 0,
+                   filtered: filter.active(), entries: entries, toggle: { toggle(); },
+                   confirm: { clearing = true; })
+        Spacer(height: tight(window) ? 10 : 15)
+        LogFilters(filter: filter, wide: wide - (wide < 715 ? 26 : 36), change: { (next) =>
+            if (next == filter) return;
+            if (!motion || next.level == filter.level) list_id = list_id + 1;
+            change(next);
+        })
+        Spacer(height: tight(window) ? 10 : 14)
+        LogColumns(compact: wide < 715)
+        for (version in std::array{list_id}) key(version) {
+            LogPages(book: book, entries: entries, filter: filter, style: style, compact: wide < 715, paused: paused,
+                     inspect: { (item) => detail = item; },
+                     reset: { list_id = list_id + 1; change(fc::LogFilter{}); })
+        }
+        if (clearing || detail.id != 0) {
+            for (ticket in std::array{form_id}) key(ticket) {
+                LogDialog(item: detail, clearing: clearing, close: { (confirmed) =>
+                    if (confirmed) { list_id = list_id + 1; erase(); }
+                    form_id = form_id + 1;
+                    clearing = false;
+                    detail = fc::LogRecord{};
+                })
+            }
+        }
+    }
+}
+
+// Freeze only the visible snapshot. Incoming events still reach the session log.
+@View LogRoute {
+    @Context lang: fc::Language = fc::Language::zh
+    let book: fc::Logbook
+    let wide: Float
+    let style: fc::LogStyle
+    @Event choose_style: (fc::LogStyle) -> Void
+    @Event erase: () -> Void
+    @State filter: fc::LogFilter = fc::LogFilter{}
+    @State snapshot: std::optional<fc::Logbook> = std::nullopt
+    SlidePage(page: .logs) {
+        LogPane(wide: wide, style: style, choose_style: { (choice) => choose_style(choice); },
+                filter: filter, book: snapshot ? *snapshot : book, paused: bool(snapshot),
+                entries: (snapshot ? *snapshot : book).filter(filter, lang),
+                pending: snapshot ? int(book.serial - snapshot->serial) : 0,
+                toggle: { if (snapshot) snapshot = std::nullopt; else snapshot = book; },
+                change: { (next) => filter = next; },
+                erase: { snapshot = std::nullopt; filter = fc::LogFilter{}; erase(); })
+    }
+}

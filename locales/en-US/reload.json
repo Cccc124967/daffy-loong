@@ -1,0 +1,6 @@
+{
+  "maintenance.loginApproval": "Allow this app in System Settings → Login Items",
+  "maintenance.loginItems": "Login Items",
+  "maintenance.loginCancel": "Withdraw login item request",
+  "maintenance.loginUnsupported": "Launch at login requires macOS 13 or later"
+}

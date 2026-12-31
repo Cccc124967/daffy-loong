@@ -1,0 +1,102 @@
+#!/usr/bin/python3
+"""Isolated loopback regression for the WSM lab core. No subscriptions or outside hosts."""
+from pathlib import Path
+import sys, http.server, runpy, secrets, socket, subprocess, tempfile, threading, time, json, contextlib
+
+ctl = runpy.run_path(str(Path(__file__).resolve().parent / 'fc-mihomo'))
+owned, api = ctl["owned"], ctl["api"]
+core = str(ctl["ROOT"] / "bin/mihomo")
+original = ctl["CONFIG"].read_text()
+pid = owned()
+if '  - IP-CIDR,127.0.0.1/32,DIRECT,no-resolve\n  - MATCH,REJECT\n' not in original or 'proxies:' in original:
+    raise SystemExit("The test requires the original loopback lab config")
+ctl["status"]()
+nonce = secrets.token_hex(16).encode()
+hits = []
+
+class Page(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_GET(self):
+        hits.append(self.path)
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(nonce)))
+        self.end_headers()
+        self.wfile.write(nonce)
+
+def get(scheme, path, allow=True):
+    count=len(hits)
+    p=subprocess.run(["/usr/bin/curl","-q","--max-time","4","-fsS","--noproxy","","--proxy",
+        scheme+"://127.0.0.1:17891","http://127.0.0.1:"+str(server.server_port)+"/"+path],capture_output=True)
+    if allow:
+        if p.returncode or p.stdout != nonce or hits[count:] != ["/"+path]:
+            raise RuntimeError(path+" failed, curl exit "+str(p.returncode))
+    elif not p.returncode or count != len(hits):
+        raise RuntimeError("REJECT did not block the request")
+    print("PASS",path)
+
+def reload(text):
+    p=subprocess.run([core,"-d",str(ctl["RUN"]),"-t","-f","-"], input=text.encode(),capture_output=True,timeout=6)
+    if p.returncode: raise RuntimeError("Native preflight failed")
+    if owned()!=pid: raise RuntimeError("Lab PID changed")
+    api("/configs?force=true",{"payload":text})
+    if owned()!=pid: raise RuntimeError("Expected an in-process reload")
+
+@contextlib.contextmanager
+def local_hop(name, destination):
+    # Each helper has its own empty data directory. Each permits just one
+    # address and destination port, so a direct fallback cannot pass as a chain.
+    with tempfile.TemporaryDirectory(prefix="fc-mihomo-") as work:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1",0))
+            port=s.getsockname()[1]
+        text=("mixed-port: "+str(port)+"\nallow-lan: false\nmode: rule\nlog-level: silent\n"
+              "ipv6: false\ndns: {enable: false}\ntun: {enable: false}\ngeo-auto-update: false\n"
+              "rules:\n  - AND,((IP-CIDR,127.0.0.1/32,no-resolve),(DST-PORT,"+str(destination)+")),DIRECT\n  - MATCH,REJECT\n")
+        cfg=Path(work)/"test.yaml"
+        cfg.write_text(text)
+        p=subprocess.Popen([core,"-d",work,"-f",str(cfg)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(60):
+                if p.poll() is not None: raise RuntimeError(name+" launch failed")
+                try:
+                    with socket.create_connection(("127.0.0.1",port),.15): break
+                except OSError: time.sleep(.05)
+            else: raise RuntimeError(name+" not ready")
+            yield port
+        finally:
+            if p.poll() is None:
+                p.terminate()
+                try: p.wait(timeout=3)
+                except subprocess.TimeoutExpired: p.kill(); p.wait()
+
+with http.server.ThreadingHTTPServer(("127.0.0.1",0),Page) as server:
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    get("http","http")
+    get("socks5h","socks5")
+    try:
+        reload(original.replace("/32,DIRECT,no-resolve","/32,REJECT,no-resolve"))
+        get("http","deny-after-hot-reload",False)
+        with local_hop("exit",server.server_port) as end, local_hop("relay",end) as first:
+            def chain(port):
+                if len(sys.argv) == 2:
+                    result = subprocess.run([sys.argv[1],"--route",str(port),str(end)],capture_output=True,
+                                            text=True,check=True,timeout=8)
+                    assert "dialer-proxy" in result.stdout
+                    return result.stdout + "\n" + "\n".join(line for line in original.splitlines()
+                                    if line.startswith(("external-controller:", "secret:"))) + "\n"
+                return original.replace("rules:\n", "proxies:\n"
+                    "  - {name: LocalRelay, type: socks5, server: 127.0.0.1, port: "+str(port)+"}\n"
+                    "  - {name: LocalExit, type: http, server: 127.0.0.1, port: "+str(end)+", dialer-proxy: LocalRelay}\n"
+                    "rules:\n").replace("/32,DIRECT,no-resolve","/32,LocalExit,no-resolve")
+            reload(chain(first))
+            get("http","socks-relay-and-http-exit")
+            with socket.socket() as closed:
+                closed.bind(("127.0.0.1",0))
+                reload(chain(closed.getsockname()[1]))
+                get("http","no-bypass-on-broken-relay",False)
+    finally:
+        reload(original)
+    get("socks5h","restored-after-reload")
+    server.shutdown()
+ctl["status"]()
+print("PASS original config restored; same PID;",len(hits),"local requests reached the origin")

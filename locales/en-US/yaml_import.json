@@ -1,0 +1,23 @@
+{
+  "yaml.import.line": "Line {} · {}",
+  "yaml.import.syntax": "Invalid YAML near column {}. Check indentation, colons and quotes.",
+  "yaml.import.limit": "The file exceeds 8 MiB, contains too many items or is nested too deeply.",
+  "yaml.import.documents": "Submit a single YAML document.",
+  "yaml.import.tag": "An alias refers to an undefined anchor or creates a cycle.",
+  "yaml.import.map": "Expected a mapping here.",
+  "yaml.import.list": "Expected a list here.",
+  "yaml.import.text": "Expected a scalar value here.",
+  "yaml.import.flag": "Use true or false here.",
+  "yaml.import.int": "Enter a valid non-negative integer.",
+  "yaml.import.port": "Use a proxy port between 1 and 65535.",
+  "yaml.import.duplicate": "Duplicate key in the same mapping.",
+  "yaml.import.missing": "Missing required field “{}”.",
+  "yaml.import.unknown": "The form cannot represent “{}”. No changes applied.",
+  "yaml.import.protocol": "This form supports SOCKS5 proxies without authentication only.",
+  "yaml.import.dns": "Use redir-host or fake-ip for DNS.",
+  "yaml.import.alias": "A Home route or hop changed. Edit the route on Home.",
+  "yaml.import.policy": "Unknown proxy or group “{}”.",
+  "yaml.import.name": "Use unique proxy and group names.",
+  "yaml.import.default": "The selected default must be the current Home route and first in the list.",
+  "yaml.import.rule": "Invalid rule. Check the target and no-resolve."
+}

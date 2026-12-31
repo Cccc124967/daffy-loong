@@ -1,0 +1,168 @@
+import "std"
+import "base.jmn"
+import cpp "i18n.h"
+import cpp "node_view.h"
+import cpp "title_feedback.h"
+import cpp "feeds.h"
+
+enum NodeOperation { none, speed, subscribe, add, empty_add, manage }
+
+func operation_title(lang: fc::Language, kind: NodeOperation) -> String {
+    if (kind == NodeOperation::add) return fc::tr(lang, "home.node.add");
+    if (kind == NodeOperation::subscribe) return fc::tr(lang, "home.node.import");
+    return fc::tr(lang, "speed.tcp");
+}
+
+// One emblem and label for both the launcher and the form header.
+@View OperationIcon {
+    @Context dark: Bool = true
+    let kind: NodeOperation
+    let enabled: Bool = true
+    let tile_alpha: Float = 1
+    node {
+        layout(width: 38, height: 38)
+        stack(h: .center, v: .center)
+        paint(color: !enabled ? tone(dark, 0x273348, 0xEFF2F7) :
+                     kind == NodeOperation::add ? fc::rgb(dark ? 0x352C57 : 0xF0EBFF, tile_alpha) :
+                     kind == NodeOperation::subscribe ? fc::rgb(dark ? 0x183D3B : 0xE1F7EF, tile_alpha) :
+                     tone(dark, 0x233D66, 0xE8F1FF), radius: 12)
+        if (kind == NodeOperation::add) {
+            node { layout(width: 17, height: 2) paint(color: tone(dark, 0xB29AFE, 0x7554D8), radius: 1) }
+            node { layout(width: 2, height: 17) paint(color: tone(dark, 0xB29AFE, 0x7554D8), radius: 1) }
+        } else {
+            Icon(glyph: kind == NodeOperation::subscribe ? fc::Glyph::down : fc::Glyph::pulse,
+                 size: 21, color: !enabled ? sub(dark) : kind == NodeOperation::subscribe ? green(dark) : blue(dark))
+        }
+    }
+}
+
+@View NodeTool {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let kind: NodeOperation
+    let enabled: Bool = true
+    let testing: Bool = false
+    let proxy: Bool = false
+    let flying: Bool = false
+    let small: Bool
+    @Event run: () -> Void
+    Action(width: 0, grow: 1, height: tight(window) ? 69 : 77, radius: 10, run: { if (enabled) run(); }) {
+        node {
+            linear(axis: .vertical, gap: tight(window) ? 4 : 6, cross: .center)
+            layer(opacity: flying ? 0.f : 1.f)
+            Tooltip(text: kind == NodeOperation::speed ? fc::tr(lang, proxy ? "speed.proxyTip" : "speed.tcpTip") : std::string{}) {
+                OperationIcon(kind: kind, enabled: enabled)
+            }
+            Row(height: 20, main: .center) {
+                Label(value: testing ? fc::tr(lang, "speed.cancel") : proxy ? fc::tr(lang, "speed.proxy") : operation_title(lang, kind), size: small ? 12.5 : 13,
+                      weight: 500, color: enabled ? ink(dark) : sub(dark))
+            }
+        }
+    }
+}
+
+@View UpdateStrip {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let source: Int
+    let proxy: Bool
+    let profile: fc::Subscription
+    let stamp: String
+    let wide: Float
+    let confirmed: Bool
+    let updating: Bool
+    @Event refresh: () -> Void
+    if (source == fc::local_source) {
+        Row(width: .fill, height: tight(window) ? 30 : 35, gap: 6, main: .center) {
+            Icon(glyph: fc::Glyph::monitor, size: 14)
+            Label(value: fc::tr(lang, proxy ? "speed.proxyHint" : "speed.tcpHint"), size: 11.5, color: sub(dark))
+        }
+    } else if (profile.needs_link()) {
+        Action(width: wide, height: tight(window) ? 30 : 35, gap: 6, radius: 7, run: { refresh(); }) {
+            Icon(glyph: fc::Glyph::globe, size: 15, color: blue(dark))
+            Label(value: fc::tr(lang, "feed.complete"), size: 12.5, weight: 500, color: blue(dark))
+            Icon(glyph: fc::Glyph::right, size: 13, color: blue(dark))
+        }
+    } else if (profile.unsupported_links > 0 && !updating) {
+        Tooltip(text: fc::tf(lang, "feed.cachedUnsupported", profile.unsupported_links)
+                      + (stamp.empty() ? std::string() : "  ·  " + stamp)) {
+            Action(width: wide, height: tight(window) ? 30 : 35, gap: 6, pad_x: 8, radius: 7, run: { refresh(); }) {
+                Icon(glyph: fc::Glyph::info, color: tone(dark, 0xFFC169, 0xAB6011), size: 16)
+                Label(value: fc::tf(lang, "feed.unsupportedCount", profile.unsupported_links),
+                      size: 11.5, weight: 500, color: tone(dark, 0xFFC169, 0xAB6011))
+                Spacer()
+                Icon(glyph: fc::Glyph::reload, color: blue(dark), size: 15)
+                Label(value: fc::tr(lang, "home.refresh"), color: blue(dark), size: 12)
+            }
+        }
+    } else {
+        Tooltip(text: fc::tr(lang, updating ? "feed.cancel" : profile.from_file ? "feed.reloadFile" : "feed.refresh")
+                      + (stamp.empty() ? std::string() : "  ·  " + stamp)) {
+            Action(width: wide, height: tight(window) ? 30 : 35, gap: 6, pad_x: 8, radius: 7, run: { refresh(); }) {
+                Icon(glyph: updating ? fc::Glyph::close : confirmed ? fc::Glyph::check : fc::Glyph::reload,
+                     color: confirmed ? green(dark) : blue(dark), size: 16)
+                Label(value: updating ? fc::tr(lang, "home.refreshing") : confirmed ? fc::tr(lang, "home.node.updated") : fc::tr(lang, "home.node.lastUpdate"), size: 11.5, weight: 500,
+                      color: confirmed ? green(dark) : sub(dark))
+                Spacer()
+                Label(value: stamp.empty() ? fc::tr(lang, "home.node.notUpdated") : wide < 221 ? stamp.substr(5, 11) : stamp,
+                      size: 11.5, family: "Segoe UI", color: sub(dark))
+            }
+        }
+    }
+}
+
+@View NodeTools {
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    let metrics: fc::NodeMetrics
+    let source: Int
+    let profile: fc::Subscription
+    let home: fc::Home
+    let testing: Bool
+    let proxy: Bool
+    let has_nodes: Bool
+    let flying: NodeOperation = .none
+    @Event speed: () -> Void
+    @Event subscribe: () -> Void
+    @Event add: () -> Void
+    @Context feed_status: fc::feed::Status = fc::feed::Status{}
+    @Context feedback: fc::TitleFeedback = fc::TitleFeedback{}
+    @State confirmed: Int = -1
+    @State request: Int = 0
+    node {
+        layout(width: metrics.tools, height: metrics.height, pad_x: 8)
+        linear(axis: .vertical, cross: .stretch)
+        paint(color: page_panel_bg(dark, daffy_background), radius: 13)
+        border(width: 1, radius: 13, color: glass_edge(dark, daffy_background, line_color(dark)))
+        timer(enabled: confirmed >= 0, restart: confirmed, delay_ms: 1600, on_timeout: { confirmed = -1; })
+        Row(width: .fill, height: metrics.height - (tight(window) ? 34 : 40)) {
+            NodeTool(kind: .speed, proxy: proxy, testing: testing, small: metrics.tools < 232,
+                     enabled: has_nodes, run: { speed(); })
+            NodeTool(kind: .subscribe, flying: flying == NodeOperation::subscribe,
+                     small: metrics.tools < 232, run: { subscribe(); })
+            NodeTool(kind: .add, flying: flying == NodeOperation::add,
+                     small: metrics.tools < 232, run: { add(); })
+        }
+        node {
+            layout(width: .fill, height: 1, margin_x: 8)
+            paint(color: glass_fill(dark, daffy_background, line_color(dark)))
+        }
+        node {
+            timer(enabled: request > 0 && feed_status.ticket >= request && !feed_status.busy, delay_ms: 0, on_timeout: {
+                if (request == feed_status.ticket && feed_status.error.empty()) confirmed = feed_status.source;
+                request = 0;
+            })
+        }
+        UpdateStrip(source: source, proxy: proxy, profile: profile, stamp: home.last_update(source), wide: metrics.tools - 16,
+                    confirmed: confirmed == source, updating: feed_status.refreshing(source), refresh: {
+                        if (profile.needs_link()) { subscribe(); return; }
+                        if (!profile.real()) return;
+                        if (feed_status.refreshing(source)) fc::feed::service().cancel(feed_status.ticket);
+                        else {
+                            confirmed = -1;
+                            request = fc::feed::service().refresh(source);
+                            if (!request) feedback.warning("notice.busy");
+                        }
+                    })
+    }
+}

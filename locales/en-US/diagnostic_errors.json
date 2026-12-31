@@ -1,0 +1,15 @@
+{
+  "diag.error.owner": "Could not verify the owned listener",
+  "diag.error.system": "Could not verify the app’s system proxy for this target. Check the proxy switch and bypass list.",
+  "diag.error.tun": "The app’s TUN interface is unavailable. Enable TUN and wait for it to start.",
+  "diag.error.family": "Could not connect using the selected IP version.",
+  "diag.error.timeout": "Probe timed out",
+  "diag.error.echo": "No valid public address returned",
+  "diag.error.request": "Target request failed",
+  "diag.error.protocol": "Invalid probe response",
+  "diag.error.auth": "Unsupported proxy credentials",
+  "diag.error.cancel": "Probe cancelled",
+  "diag.error.changed": "Core or configuration changed. Run again.",
+  "diag.error.launch": "Could not run daffy-probe. Check installation.",
+  "diag.error.core": "Start the app’s core first"
+}

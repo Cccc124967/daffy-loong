@@ -1,0 +1,444 @@
+import "std"
+import cpp "i18n.h"
+import cpp "artwork.h"
+import cpp "font_family.h"
+
+// Declaration order is also the vertical order in the sidebar.
+enum Route { home, nodes, traffic, config, logs, preferences, about }
+
+func page_name(lang: fc::Language, page: Route) -> String {
+    switch (page) {
+        case Route::home: return fc::tr(lang, "nav.home");
+        case Route::nodes: return fc::tr(lang, "nav.nodes");
+        case Route::traffic: return fc::tr(lang, "nav.traffic");
+        case Route::config: return fc::tr(lang, "nav.config");
+        case Route::logs: return fc::tr(lang, "nav.logs");
+        case Route::preferences: return fc::tr(lang, "nav.preferences");
+        case Route::about: return fc::tr(lang, "nav.about");
+    }
+    return "";
+}
+
+func tight(win: WindowRef) -> Bool { return win.height() < 690; }
+func tone(dark: Bool, night: Int, day: Int) -> Color { return fc::rgb(dark ? night : day); }
+func canvas_bg(dark: Bool) -> Color { return tone(dark, 0x101520, 0xF2F5FB); }
+func panel_bg(dark: Bool) -> Color { return tone(dark, 0x181F2D, 0xFFFFFF); }
+// Clear glass is composited with the cached foreground. Live backdrop blurs
+// would force every video frame to redraw the entire UI on the software backend.
+func page_panel_bg(dark: Bool, video: Bool) -> Color {
+    if (!video) return panel_bg(dark);
+    return dark ? fc::rgb(0x081126, .40f) : fc::rgb(0xFCFDFF, .38f);
+}
+func glass_edge(dark: Bool, video: Bool, normal: Color) -> Color {
+    if (!video) return normal;
+    return fc::rgb(0xFFFFFF, dark ? .22f : .66f);
+}
+func page_panel_edge(dark: Bool, video: Bool) -> Color {
+    return glass_edge(dark, video, tone(dark, 0x252E40, 0xDEE6F1));
+}
+// Inner cards sit on top of a pane. Keep their tint light enough to avoid
+// building up a second opaque surface. Selection and focus keep their hues.
+func glass_fill(dark: Bool, video: Bool, normal: Color) -> Color {
+    if (!video) return normal;
+    auto fill = normal;
+    fill.a *= dark ? .24f : .30f;
+    return fill;
+}
+func line_color(dark: Bool) -> Color { return tone(dark, 0x293244, 0xE1E8F3); }
+func ink(dark: Bool) -> Color { return tone(dark, 0xEEF3FE, 0x1B2941); }
+func sub(dark: Bool) -> Color { return tone(dark, 0xA1B0C7, 0x566782); }
+func blue(dark: Bool) -> Color { return tone(dark, 0x71A8FF, 0x2367D9); }
+func green(dark: Bool) -> Color { return tone(dark, 0x43DAB9, 0x008970); }
+func fast_latency(ms: Int) -> Bool { return ms > 0 && ms <= 350; }
+func latency_color(dark: Bool, ms: Int) -> Color {
+    if (ms <= 0) return sub(dark);
+    return fast_latency(ms) ? green(dark) : tone(dark, 0xFFC169, 0xAB6011);
+}
+func clear() -> Color { return fc::rgb(0, 0); }
+func glass_ink(dark: Bool, video: Bool, normal: Color) -> Color {
+    if (!video) return normal;
+    if (normal == ink(dark)) return tone(dark, 0xFFFFFF, 0x0B1935);
+    if (normal == sub(dark) || normal == tone(dark, 0xCFD9EC, 0x354865) || normal == tone(dark, 0xBDC8DA, 0x415270) ||
+        normal == tone(dark, 0x8898B2, 0x61738F)) return tone(dark, 0xE8EFFF, 0x152540);
+    if (normal == blue(dark)) return tone(dark, 0xBDE5FF, 0x06317F);
+    if (normal == green(dark)) return tone(dark, 0x86FFDA, 0x005946);
+    return normal;
+}
+func type_scale(index: Int) -> Float { return index == 0 ? 0.90f : index == 2 ? 1.13f : 1.0f; }
+
+@View Label {
+    @Context theme: UITheme = UITheme::dark_theme()
+    @Context daffy_background: Bool = false
+    let value: String
+    let size: Float = 14
+    let color: std::optional<Color> = std::nullopt
+    let weight: Int = 400
+    let family: String = ""
+    node {
+        text(content: value, color: glass_ink(theme.dark, daffy_background, color.value_or(ink(theme.dark))),
+             size: size * (theme.font.body / 14.f), weight: daffy_background ? std::max(500, weight) : weight, family: fc::font_family(family),
+             wrap: .none, max_lines: 1, overflow: .ellipsis)
+    }
+}
+
+@View Icon {
+    @Context dark: Bool = true
+    let glyph: fc::Glyph
+    let color: std::optional<Color> = std::nullopt
+    let size: Float = 18
+    node {
+        layout(width: size, height: size)
+        image(source: fc::icon(glyph), tint: color.value_or(sub(dark)), fit: .fill)
+    }
+}
+
+@View Action {
+    @Context dark: Bool = true
+    let width: Length = .auto
+    let height: Float = 32
+    let grow: Float = 0
+    let pad_x: Float = 0
+    let gap: Float = 7
+    let radius: Float = 7
+    @Context motion: Bool = true
+    let start: Bool = false
+    let normal: Color = clear()
+    let hover: std::optional<Color> = std::nullopt
+    let press: std::optional<Color> = std::nullopt
+    @Event run: () -> Void
+    @Content children
+    @State over: Bool = false
+    @State down: Bool = false
+    @State ring: Bool = false
+
+    node {
+        layout(width: width, height: height, grow: grow, pad_x: pad_x)
+        linear(axis: .horizontal, cross: .center, main: start ? .start : .center, gap: gap)
+        transition(enabled: motion, background_color: TweenSpec::linear(0.10))
+        paint(color: down ? press.value_or(tone(dark, 0x303F59, 0xD9E7FE))
+                          : over ? hover.value_or(tone(dark, 0x293448, 0xEAF0FB)) : normal, radius: radius)
+        border(width: 1.5, radius: radius, color: ring ? blue(dark) : clear())
+        focus(on_state: { (f, visible) => ring = f && visible; })
+        input(on_state: { (h, p) => over = h; down = p; }, on_click: { run(); })
+        children()
+    }
+}
+
+@View SectionTitle {
+    @Context dark: Bool = true
+    let title: String
+    let glyph: fc::Glyph
+    Row(gap: 9) {
+        Icon(glyph: glyph, size: 20, color: blue(dark))
+        Label(value: title, size: 16, weight: 600)
+    }
+}
+
+@View Hairline {
+    @Context dark: Bool = true
+    node { layout(width: .fill, height: 1) paint(color: line_color(dark)) }
+}
+
+@View HomeDivider {
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    node { layout(width: .fill, height: 1) paint(color: daffy_background ? fc::rgb(dark ? 0xFFFFFF : 0x14203E, .16f) : line_color(dark)) }
+}
+
+// Let each filter own its offset, with the same thumb and gutter on both cards.
+@View DetailGrid {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let columns: Int
+    let row_gap: Float = 12
+    let bar: ScrollMetrics
+    @Event change: (ScrollMetrics) -> Void
+    @Content children
+    ScrollView(height: 0, grow: 1, elastic: motion, offset_y: bar.y, on_metrics: { (m) => change(m); }) {
+        bars {
+            ScrollBar(metrics: bar, thickness: 5, track_color: clear(),
+                      thumb_color: tone(dark, 0x465671, 0xC1D0E7),
+                      on_seek: { (y) => auto next = bar; next.y = y; change(next); })
+        }
+        node {
+            layout(width: .fill, pad_right: bar.max_y > 0 ? 13 : 0)
+            grid(column_count: columns, column_gap: 12, row_gap: row_gap, h: .stretch, v: .stretch)
+            children()
+        }
+    }
+}
+
+@View Pane {
+    @Context dark: Bool = true
+    @Context daffy_background: Bool = false
+    let width: Length = .auto
+    let height: Length = .auto
+    let grow: Float = 1
+    let inner: Float = 20
+    @Content children
+    node {
+        layout(width: width, height: height, grow: grow, pad_x: inner, pad_y: tight(window) ? 11 : 15)
+        paint(color: page_panel_bg(dark, daffy_background), radius: 13)
+        border(color: page_panel_edge(dark, daffy_background), radius: 13, width: 1)
+        linear(axis: .vertical, cross: .stretch)
+        children()
+    }
+}
+
+@View InfoLine {
+    @Context dark: Bool = true
+    let name: String
+    let value: String
+    Row(width: .fill, height: 33) {
+        Label(value: name, color: sub(dark))
+        Spacer()
+        Label(value: value, weight: 500)
+    }
+}
+
+func option_indices(count: Int) -> List<Int> {
+    std::vector<int> indices;
+    for (int i = 0; i < count; ++i) indices.push_back(i);
+    return indices;
+}
+
+// A shared sliding indicator keeps all choices aligned as the sidebar moves.
+@View PreferenceTabs {
+    @Context daffy_background: Bool = false
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let items: List<String>
+    let selected: Int
+    let disabled: Int = -1
+    let wide: Float
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: wide, height: 32, pad: 3)
+        stack(h: .start, v: .center)
+        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x101724, 0xEDF2F9)), radius: 8)
+        node {
+            layout(width: (wide - 6) / items.size(), height: 26)
+            paint(color: tone(dark, 0x293F65, 0xFFFFFF), radius: 6)
+            shadow(color: fc::rgb(0x0A1C44, .10f), blur: 4, radius: 6)
+            transform(translate_x: selected * (wide - 6) / items.size())
+            transition(enabled: motion, translate_x: TweenSpec::ease_out(.20))
+            hit_test(policy: .none)
+        }
+        Row(width: .fill, height: 26) {
+            for (i in option_indices(int(items.size()))) key(i) {
+                if (i == disabled) {
+                    node {
+                        layout(grow: 1, height: 26)
+                        stack(h: .center, v: .center)
+                        hit_test(policy: .none)
+                        Label(value: items[i], size: 12.5, color: tone(dark, 0x56627A, 0xA5B2C5))
+                    }
+                } else {
+                    Action(grow: 1, height: 26, radius: 6, hover: fc::rgb(0x609AFF, .08f), run: { choose(i); }) {
+                        Label(value: items[i], size: 12.5, weight: selected == i ? 600 : 400,
+                              color: selected == i ? blue(dark) : sub(dark))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View OptionRows {
+    @Context dark: Bool = true
+    let items: List<String>
+    let selected: String
+    @Event pick: (Int) -> Void
+    Column(width: .fill, gap: 2) {
+        for (i in option_indices(int(items.size()))) key(i) {
+            Action(width: .fill, height: 30, pad_x: items.size() > 6 ? 15 : 9, start: true,
+                   normal: items[i] == selected ? tone(dark, 0x233B61, 0xE6F0FF) : clear(),
+                   run: { pick(i); }) {
+                Label(value: items[i], size: 13, color: items[i] == selected ? blue(dark) : ink(dark))
+                Spacer()
+                if (items[i] == selected) { Icon(glyph: fc::Glyph::check, size: 15, color: blue(dark)) }
+            }
+        }
+    }
+}
+
+@View OptionPicker {
+    @Context dark: Bool = true
+    @Context motion: Bool = true
+    let items: List<String>
+    let selected: String
+    let wide: Float = 108
+    @Event choose: (Int) -> Void
+    @State opened: Bool = false
+    node {
+        stack(h: .end, v: .center)
+        Action(width: wide, height: 32, pad_x: 11, start: true,
+               normal: opened ? tone(dark, 0x283F67, 0xE1ECFF) : tone(dark, 0x222D41, 0xEEF2FA),
+               run: { opened = true; }) {
+            Label(value: selected, size: 12.5, weight: 500)
+            Spacer()
+            node {
+                layout(width: 14, height: 14)
+                transform(rotation_deg: opened ? -90.f : 90.f, pivot_x: .5, pivot_y: .5)
+                transition(enabled: motion, rotation_deg: TweenSpec::ease_out(.2))
+                Icon(glyph: fc::Glyph::right, size: 14)
+            }
+        }
+        if (opened) {
+            node {
+                popover(attach: .parent, placement: .bottom_right, flip: true, kind: .transient,
+                        enter_ms: motion ? 160 : 0, exit_ms: motion ? 110 : 0, on_dismiss: { opened = false; })
+                layout(width: std::max(126.f, wide), pad: 5)
+                transform(translate_y: 4)
+                linear(axis: .vertical, cross: .stretch, gap: 2)
+                focus_group(axis: .vertical, wrap: true, follow_pointer: true)
+                paint(color: panel_bg(dark), radius: 10)
+                border(width: 1, color: line_color(dark), radius: 10)
+                shadow(color: fc::rgb(0x061834, dark ? .4f : .17f), radius: 10, blur: 15, offset_y: 5)
+                if (items.size() > 6) {
+                    ScrollView(height: 190, chain: false, elastic: motion, show_bars: true) {
+                        OptionRows(items: items, selected: selected, pick: { (i) => opened = false; choose(i); })
+                    }
+                } else {
+                    OptionRows(items: items, selected: selected, pick: { (i) => opened = false; choose(i); })
+                }
+            }
+        }
+    }
+}
+
+// Shared by the expandable home and IP cards.
+func card_curve(open: Bool) -> TweenSpec {
+    return TweenSpec::bezier(open ? 0.48 : 0.42, 0.16f, 0.82f, 0.24f, 1.f);
+}
+
+func hover_curve(inside: Bool, moving: Bool) -> TweenSpec {
+    // Settle the hover zoom early when the actual layout starts expanding.
+    if (moving) return TweenSpec::ease_out(0.14);
+    return TweenSpec::bezier(inside ? 0.72 : 0.60, 0.24f, 0.56f, 0.28f, 1.f);
+}
+
+// Both popover kinds use the same panel geometry so pinning a preview
+// keeps the text in place. Only the pinned panel accepts input.
+@View HelpPanel {
+    @Context dark: Bool = true
+    @Context lang: fc::Language = fc::Language::zh
+    @Context motion: Bool = true
+    @Context font_scale: Float = 1
+    let topic: String
+    let title_only: Bool = false
+    let pinned: Bool
+    let animate: Bool
+    @Event close: () -> Void
+    @State ready: Bool = false
+    node {
+        layout(width: title_only ? (lang == fc::Language::zh ? 104 : 156) : (font_scale > 1 ? 344 : 312),
+               pad_x: 15, pad_y: title_only ? 7 : 12)
+        linear(axis: .vertical, cross: .stretch, gap: 8)
+        timer(enabled: animate && motion && !ready, delay_ms: 0, on_timeout: { ready = true; })
+        transform(translate_y: !animate || !motion || ready ? 0.f : 5.f,
+                  scale_x: !animate || !motion || ready ? 1.f : .965f,
+                  scale_y: !animate || !motion || ready ? 1.f : .965f, pivot_x: .5, pivot_y: .5)
+        transition(enabled: motion && animate, translate_y: TweenSpec::ease_out(.16),
+                   scale_x: TweenSpec::ease_out(.16), scale_y: TweenSpec::ease_out(.16))
+        backdrop_filter(effects: [Blur(8.f), Saturation(1.12f)], sampling: .snapshot)
+        paint(color: dark ? fc::rgb(0x202C41, .96f) : fc::rgb(0xFFFFFF, .98f), radius: 12)
+        border(color: tone(dark, 0x3A4D6B, 0xD8E3F4), radius: 12, width: 1)
+        shadow(color: fc::rgb(0x061834, dark ? .34f : .14f), radius: 12, blur: 10, offset_y: 2)
+        Row(width: .fill, height: 22, gap: 7) {
+            if (!pinned && title_only) { Spacer() }
+            Label(value: fc::tr(lang, "help." + topic + ".title"), size: 14, weight: 600)
+            Spacer()
+            if (pinned) {
+                Action(width: 22, height: 22, radius: 6, run: { close(); }) {
+                    Icon(glyph: fc::Glyph::close, size: 14)
+                }
+            } else if (!title_only) {
+                Label(value: fc::tr(lang, "help.pin"), size: 11.5, color: sub(dark))
+            }
+        }
+        if (!title_only) {
+            node {
+                layout(width: .fill)
+                text(content: fc::tr(lang, "help." + topic + ".body"), size: 13 * font_scale, wrap: .word,
+                     color: tone(dark, 0xDCE6F8, 0x344461))
+            }
+            Hairline()
+            node {
+                layout(width: .fill)
+                text(content: fc::tr(lang, "help." + topic + ".note"), size: 12 * font_scale, wrap: .word,
+                     color: tone(dark, 0xA6CBFF, 0x295DAB))
+            }
+        }
+    }
+}
+
+@View HelpTip {
+    @Context motion: Bool = true
+    @Context dark: Bool = true
+    let topic: String
+    let title_only: Bool = false
+    @State inside: Bool = false
+    @State ring: Bool = false
+    @State preview: Bool = false
+    @State pinned: Bool = false
+    @State blocked: Bool = false
+    @State from_preview: Bool = false
+    @State visit: Int = 0
+    node {
+        layout(width: 20, height: 20)
+        stack(h: .center, v: .center)
+        cursor(style: .hand)
+        focus(on_state: { (focused, visible) => ring = focused && visible; })
+        input(on_click: {
+            from_preview = preview;
+            preview = false;
+            pinned = true;
+        })
+        hover_within(on_change: { (active) =>
+            inside = active;
+            if (!active) preview = false;
+            if (active) visit = (visit + 1) % 1000000;
+        })
+        timer(enabled: inside && !preview && !pinned && !blocked, delay_ms: 500, restart: visit,
+              on_timeout: { preview = inside && !pinned && !blocked; })
+        node {
+            // When a transient closes JMN restores hover under the pointer.
+            // Wait for a real leave before arming another delayed preview.
+            timer(enabled: blocked && !inside, delay_ms: 50, on_timeout: { blocked = false; })
+        }
+        node {
+            layout(width: 14, height: 14)
+            stack(h: .center, v: .center)
+            hit_test(policy: .none)
+            border(color: inside || pinned || ring ? blue(dark) : sub(dark), width: 1.15, radius: 7)
+            paint(color: inside || pinned || ring ? fc::rgb(0x5494FF, .14f) : clear(), radius: 7)
+            transform(scale_x: inside || pinned || ring ? 1.12f : 1.f,
+                      scale_y: inside || pinned || ring ? 1.12f : 1.f, pivot_x: .5, pivot_y: .5)
+            transition(enabled: motion, scale_x: TweenSpec::ease_out(.15), scale_y: TweenSpec::ease_out(.15),
+                       border_color: TweenSpec::ease_out(.13), background_color: TweenSpec::ease_out(.13))
+            node {
+                text(content: "?", size: 11, weight: 600, family: fc::font_family("Segoe UI"), wrap: .none,
+                     color: inside || pinned || ring ? blue(dark) : sub(dark))
+            }
+        }
+        if (pinned) {
+            node {
+                layout(pad_x: 10, pad_y: 9)
+                popover(attach: .parent, placement: .top, flip: true, kind: .transient,
+                        enter_ms: motion && !from_preview ? 145 : 0, exit_ms: motion ? 105 : 0,
+                        on_dismiss: { pinned = false; blocked = true; })
+                hit_test(policy: .opaque)
+                HelpPanel(topic: topic, title_only: title_only, pinned: true, animate: !from_preview,
+                          close: { pinned = false; blocked = true; })
+            }
+        } else if (preview) {
+            node {
+                layout(pad_x: 10, pad_y: 9)
+                popover(attach: .parent, placement: .top, flip: true, kind: .display,
+                        enter_ms: motion ? 145 : 0, exit_ms: motion ? 95 : 0)
+                HelpPanel(topic: topic, title_only: title_only, pinned: false, animate: true, close: {})
+            }
+        }
+    }
+}

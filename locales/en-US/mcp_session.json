@@ -1,0 +1,17 @@
+{
+  "mcpSession.off": "Session off",
+  "mcpSession.failed": "Could not start MCP. Check for another session.",
+  "mcpSession.ended": "Client exited or pairing timed out. Access revoked.",
+  "mcpSession.listening": "Waiting for client · pair within 2 minutes",
+  "mcpSession.pair": "Review the connection in MCP settings",
+  "mcpSession.pairing": "Connecting",
+  "mcpSession.pending": "Review pending requests in MCP settings",
+  "mcpSession.connected": "Connected · access lasts for this session only",
+  "mcpSession.denied": "Request declined",
+  "mcpSession.stale": "MCP request expired or changed. Request a new preview.",
+  "mcpSession.blocked": "Route changes unavailable. Check for edits, synchronization or active protection and retry.",
+  "mcpSession.unknown": "Unconfirmed write. Inspect routes and backups before retrying.",
+  "mcpSession.rejected": "Request rejected. Check the current state.",
+  "mcpSession.applied": "Route saved",
+  "mcpSession.submitted": "Core task submitted. Check progress in core settings."
+}

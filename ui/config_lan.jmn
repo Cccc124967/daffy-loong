@@ -1,0 +1,180 @@
+import "std"
+import cpp "i18n.h"
+import "base.jmn"
+import "config_dialog.jmn"
+import "network_visuals.jmn"
+import cpp "config_demo.h"
+import cpp "lan_table.h"
+
+func lan_matches(profile: fc::mihomo::Profile, listener: fc::LanListener) -> Bool {
+    return profile.allow_lan && profile.mixed_port_set && profile.mixed_port == listener.port &&
+           profile.bind_address == listener.bind_address && profile.lan_allowed_ips == listener.allowed &&
+           profile.lan_disallowed_ips == listener.denied;
+}
+
+@View LanSourceList {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    let allowed: Bool
+    let value: String
+    @Event revise: (String) -> Void
+    Column(grow: 1, gap: 7) {
+        Row(width: .fill, gap: 8) {
+            Label(value: allowed ? fc::tr(lang, "config.lan.allow") : fc::tr(lang, "config.lan.deny"), size: 13.5, weight: 600)
+            Label(value: allowed ? "lan-allowed-ips" : "lan-disallowed-ips", family: "Consolas", size: 12, color: sub(dark))
+        }
+        TextArea(value: value, height: tight(window) ? 104 : 122, wrap: .none,
+                 placeholder: allowed ? fc::tr(lang, "config.lan.allowed_hint") : fc::tr(lang, "config.lan.blocked_hint"),
+                 on_change: { (v) => revise(v); })
+    }
+}
+
+@View ConfigLanRow {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context lan_runtime: fc::LanListener = fc::LanListener{}
+    @Context lan_paused: Bool = false
+    let profile: fc::mihomo::Profile
+    let sizes: fc::ConfigLayout
+    @Event change: (fc::mihomo::Profile) -> Void
+    @State form_id: Int = 0
+    @State editing: Bool = false
+    Row(width: .fill, height: sizes.setting, gap: sizes.compact ? 7 : 11) {
+        Action(grow: 1, height: sizes.setting, start: true, run: { editing = true; }) {
+            Column(grow: 1, cross: .start, gap: 3) {
+                Row(gap: 4) {
+                    Label(value: fc::tr(lang, "config.lan.enabled"), size: 14, weight: 500)
+                    HelpTip(topic: "lan")
+                }
+                if (lan_runtime.port != 0) {
+                    Tooltip(text: fc::tf(lang, "config.lan.current", lan_runtime.bind_address, lan_runtime.port)) {
+                        if (lan_matches(profile, lan_runtime)) {
+                            Label(value: fc::tf(lang, "config.lan.active", lan_runtime.port), size: 12, color: green(dark))
+                        } else {
+                            Label(value: fc::tf(lang, "config.lan.previous", lan_runtime.port), size: 12,
+                                  color: tone(dark, 0xFFBC84, 0x99440D))
+                        }
+                    }
+                } else if (profile.allow_lan) {
+                    Label(value: fc::tr(lang, lan_paused ? "config.lan.paused" : "config.lan.unconfirmed"),
+                          size: 12, color: tone(dark, 0xFFBC84, 0x99440D))
+                } else if (!tight(window)) {
+                    Label(value: "allow-lan", size: 12.5, family: "Consolas", color: sub(dark))
+                }
+            }
+        }
+        Action(height: 29, gap: 3, pad_x: sizes.compact ? 6 : 9, normal: tone(dark, 0x22385B, 0xE6F0FF),
+               run: {
+                   editing = true;
+               }) {
+            Label(value: fc::tr(lang, "config.lan.settings"), size: 12.5, weight: 500, color: blue(dark))
+            Icon(glyph: fc::Glyph::right, size: 14, color: blue(dark))
+        }
+        Action(width: 38, height: sizes.setting, run: {
+            if (!profile.allow_lan) { editing = true; return; }
+            auto next = profile;
+            next.allow_lan = false;
+            change(next);
+        }) {
+            SwitchTrack(checked: profile.allow_lan)
+        }
+        if (editing) {
+            for (ticket in std::array{form_id}) key(ticket) {
+                LanAccessDialog(profile: profile, change: { (p) => change(p); }, close: { form_id = form_id + 1; editing = false; })
+            }
+        }
+    }
+}
+
+@View LanBindAddress {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    let value: String
+    @Event revise: (String) -> Void
+    Column(width: .fill, gap: 7) {
+        Row(width: .fill, gap: 8) {
+            Label(value: fc::tr(lang, "config.lan.bind"), size: 13.5, weight: 600)
+            Label(value: "bind-address", family: "Consolas", size: 12, color: sub(dark))
+        }
+        TextField(value: value, select_on_focus: true, autofocus: true, placeholder: fc::tr(lang, "config.lan.bind_hint"),
+                  on_change: { (v) => revise(v); })
+        node {
+            layout(width: .fill)
+            text(content: fc::tr(lang, "config.lan.bind_help"), size: 12.5 * font_scale, wrap: .word, color: sub(dark))
+        }
+    }
+}
+
+@View LanAccessDialog {
+    @Context lang: fc::Language = fc::Language::zh
+    @Context dark: Bool = true
+    @Context font_scale: Float = 1
+    @Context lan_runtime: fc::LanListener = fc::LanListener{}
+    let profile: fc::mihomo::Profile
+    @Event change: (fc::mihomo::Profile) -> Void
+    @Event close: () -> Void
+    @State closing: Bool = false
+    @State address: std::optional<std::string> = std::nullopt
+    @State allowed: std::optional<std::string> = std::nullopt
+    @State blocked: std::optional<std::string> = std::nullopt
+    @State warning: String = ""
+    ConfigDialog(max_width: 650, pad: 22, gap: 13, closing: closing, retired: { close(); }) {
+        header {
+            Row(width: .fill, height: 28) {
+                SectionTitle(title: fc::tr(lang, "config.lan.title"), glyph: fc::Glyph::connections)
+                Spacer()
+                Label(value: fc::tf(lang, "config.lan.port", profile.mixed_port_set ? std::to_string(profile.mixed_port) : "—"),
+                      size: 13, color: blue(dark), weight: 500)
+            }
+        }
+        node {
+            layout(width: .fill)
+            text(content: fc::tr(lang, "config.lan.help"), size: 13 * font_scale, wrap: .word,
+                 color: tone(dark, 0xFFBC84, 0x99440D))
+        }
+        if (lan_runtime.port != 0) {
+            Label(value: fc::tf(lang, "config.lan.current", lan_runtime.bind_address, lan_runtime.port),
+                  size: 12.5, color: green(dark))
+        }
+        LanBindAddress(value: address.value_or(profile.bind_address), revise: { (v) => address = v; warning = ""; })
+        Row(width: .fill, gap: 14) {
+            LanSourceList(allowed: true, value: allowed.value_or(fc::config_lines(profile.lan_allowed_ips)), revise: { (v) => allowed = v; warning = ""; })
+            LanSourceList(allowed: false, value: blocked.value_or(fc::config_lines(profile.lan_disallowed_ips)), revise: { (v) => blocked = v; warning = ""; })
+        }
+        node {
+            layout(width: .fill)
+            text(content: fc::tr(lang, "config.lan.cidr_help"), size: 12.5 * font_scale, wrap: .word, color: sub(dark))
+        }
+        footer {
+            if (!warning.empty()) {
+                node {
+                    layout(width: .fill)
+                    text(content: warning, size: 13 * font_scale, wrap: .word, color: tone(dark, 0xFF997E, 0xBB4625))
+                }
+                Spacer(height: 10)
+            }
+            Row(width: .fill, height: 35, gap: 10) {
+                Label(value: fc::tr(lang, "config.lan.draft"), size: 12.5, color: sub(dark))
+                Spacer()
+                Action(width: 74, height: 35, normal: tone(dark, 0x273348, 0xEDF2F9), run: { closing = true; }) {
+                    Label(value: fc::tr(lang, "config.action.cancel"), size: 13.5)
+                }
+                Action(height: 35, pad_x: 16, normal: fc::rgb(0x3578EF), hover: fc::rgb(0x478AFF), run: {
+                    auto next = profile;
+                    next.allow_lan = true;
+                    if (address) next.bind_address = *address;
+                    if (allowed) next.lan_allowed_ips = fc::config_entries(*allowed);
+                    if (blocked) next.lan_disallowed_ips = fc::config_entries(*blocked);
+                    warning = next.mixed_port_set ? fc::mihomo::validate_lan(next) : fc::tr(lang, "config.error.lan_port");
+                    if (!warning.empty()) return;
+                    closing = true;
+                    change(next);
+                }) {
+                    Label(value: fc::tr(lang, profile.allow_lan ? "config.lan.update" : "config.lan.enable"),
+                          size: 13.5, weight: 600, color: fc::rgb(0xFFFFFF))
+                }
+            }
+        }
+    }
+}

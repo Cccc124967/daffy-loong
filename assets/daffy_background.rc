@@ -1,0 +1,12 @@
+#ifdef DAFFY_CLIP_OFF
+301 RCDATA "daffy-loong/proxy-off.mp4"
+#endif
+#ifdef DAFFY_CLIP_ON
+302 RCDATA "daffy-loong/proxy-on.mp4"
+#endif
+#ifdef DAFFY_CLIP_ACTIVATE
+303 RCDATA "daffy-loong/proxy-activate.mp4"
+#endif
+#ifdef DAFFY_CLIP_DEACTIVATE
+304 RCDATA "daffy-loong/proxy-deactivate.mp4"
+#endif
