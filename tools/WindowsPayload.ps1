@@ -45,6 +45,29 @@ function Assert-DaffyDesktopVersion($Payload) {
     if (!$Payload.ReleaseRepository) { Write-Warning 'This installer will not check GitHub for desktop updates.' }
 }
 
+function Assert-DaffyPublicSdk($Payload) {
+    $cachePath = Join-Path (Split-Path -Parent $Payload.ReleaseDir) 'CMakeCache.txt'
+    $cache = Get-Content -LiteralPath $cachePath -ErrorAction Stop
+    if ($cache -match '^DAFFY_SAYA_KIT_ROOT:') {
+        throw 'Legacy build with external FileWatch sources. Rebuild in a clean directory with JMN Public SDK.'
+    }
+    $roots = @($cache -cmatch '^JMN_SDK_ROOT:PATH=.')
+    if ($roots.Count -ne 1) { throw 'Expected JMN_SDK_ROOT in the release build cache.' }
+    $path = Join-Path $roots[0].Split('=', 2)[1] 'manifest.json'
+    $digests = @($cache -cmatch '^DAFFY_JMN_MANIFEST_SHA256:INTERNAL=')
+    if ($digests.Count -ne 1 -or $digests[0].Split('=', 2)[1] -ne (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash) {
+        throw 'Missing or changed JMN Public SDK manifest. Rebuild in a clean directory.'
+    }
+    $manifest = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    foreach ($component in 'jmnc', 'runtime') {
+        if ($manifest.$component.distribution -cnotin 'public', 'public-preview' -or
+            $manifest.$component.version -cne $manifest.sdk_version) {
+            throw "Release packaging requires matching JMN Public SDK components ($component)."
+        }
+    }
+    Write-Host "JMN Public SDK $($manifest.sdk_version), desktop $($Payload.Version), repository $($Payload.ReleaseRepository)"
+}
+
 function Get-DaffyPayloadItem([string] $Path, [switch] $Directory) {
     $item = Get-Item -LiteralPath $Path -ErrorAction Stop
     if ($item.Attributes -band [FileAttributes]::ReparsePoint) {

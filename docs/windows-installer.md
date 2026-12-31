@@ -23,7 +23,7 @@ Windows 10 / 11 x64 使用单个 `daffy-loong-setup.exe`。手动安装或修复
 使用 [Inno Setup 7](https://jrsoftware.org/inno-setup/downloads)、PowerShell 7 和 Windows x64 Release 构建。已验证编译器 7.1.1 x64。仓库中的构建脚本不下载编译器。可指定 `-CompilerPath`，也可设置 `DAFFY_ISCC` 或将 ISCC 放入 PATH。安装编译器时保留简体中文翻译。
 
 ```powershell
-cmake -S . -B build/release-x64 -A x64 -DJMN_SDK_ROOT=C:/sdk/jmn/0.6.1 -DDAFFY_TEST_WATCHDOG=OFF -DDAFFY_WIN_ACCEPTANCE=OFF -DFC_RELEASE_REPOSITORY=Cccc124967/daffy-loong
+cmake -S . -B build/release-x64 -A x64 -DJMN_SDK_ROOT=C:/sdk/jmn/0.6.3 -DDAFFY_TEST_WATCHDOG=OFF -DDAFFY_WIN_ACCEPTANCE=OFF -DFC_RELEASE_REPOSITORY=Cccc124967/daffy-loong
 cmake --build build/release-x64 --config Release --target daffy-loong
 pwsh -File tests/windows_payload.ps1
 pwsh -File tests/windows_installer.ps1 -ReleaseDir build/release-x64/Release
@@ -33,7 +33,7 @@ pwsh -File tools/BuildWindowsInstaller.ps1 -ReleaseDir build/release-x64/Release
 
 默认产物为 `build/installer/<版本>/daffy-loong-setup.exe`。同名文件已存在时脚本停止，可传 `-OutputDir` 选择新目录。默认从 Visual Studio 查找 x64 CRT，也可传 `-RedistDir`。版本来自 CMake 缓存，修改版本后须重新配置和构建。构建输出列出文件大小和 SHA-256。脚本不替发布者签名，也不会安装、上传或发布。签名后要重新核对最终文件的哈希值。
 
-请使用独立解包的 JMN Public SDK 和全新的构建目录。脚本会检查 SDK 清单中编译器与运行库的发行类型，拒绝旧的外部文件监听源码配置，并核对主程序版本和发布仓库是否与 CMake 缓存一致。正式安装包的大小上限为 128 MiB，签名后也要检查最终大小。
+请使用独立解包的 JMN Public SDK 和全新的构建目录。Windows 桌面配置时会检查 SDK 编译器与运行库的发行类型、版本、平台及清单文件哈希。安装包和便携包脚本都会检查清单是否与配置时一致，拒绝旧的外部文件监听源码配置，并核对主程序版本和发布仓库。正式安装包的大小上限为 128 MiB，签名后也要检查最终大小。
 
 [共享清单](../tools/WindowsPayload.ps1)仅列入四个程序、四个桌面运行库和六个 MCP 模块。不会打包测试程序、配置文件、内核、开发工具或整个 Release 文件夹。TUN 服务独立静态链接 MSVC 运行库，以便在 ProgramData 的服务目录中独立运行。固定的安装标识为 `daffy-loong.windows.x64`。
 

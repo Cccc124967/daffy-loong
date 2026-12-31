@@ -66,10 +66,10 @@ Windows 宿主在自有内核就绪后启动独立采样线程。约每秒更新
 
 ## 离线构建
 
-需要 CMake 3.28、C++20 和 yyjson。Windows 更新器还需要 zlib。可使用 JMN Public SDK 0.6.1 提供的原始 C 库，或指定 `YYJSON_INCLUDE_DIR`、`YYJSON_LIBRARY` 和系统 ZLIB。SDK 配套使用 [zlib 1.3.1 公共头文件及许可](third_party/zlib/LICENSE)。构建不下载依赖。
+需要 CMake 3.28、C++20 和 yyjson。Windows 更新器还需要 zlib。可使用 JMN Public SDK 0.6.3 提供的原始 C 库，或指定 `YYJSON_INCLUDE_DIR`、`YYJSON_LIBRARY` 和系统 ZLIB。SDK 配套使用 [zlib 1.3.1 公共头文件及许可](third_party/zlib/LICENSE)。构建不下载依赖。
 
 ```powershell
-cmake -S core -B build/core-offline -A x64 -DJMN_SDK_ROOT=C:/sdk/jmn/0.6.1
+cmake -S core -B build/core-offline -A x64 -DJMN_SDK_ROOT=C:/sdk/jmn/0.6.3
 cmake --build build/core-offline --config Release --parallel 4
 ctest --test-dir build/core-offline -C Release -R '^offline_core_' --output-on-failure
 ```

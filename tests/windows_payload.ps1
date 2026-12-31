@@ -62,6 +62,35 @@ try {
             if ($payload.Files[$file] -ne (Join-Path $source $file)) { throw "Wrong source for $file" }
         }
     }
+
+    # Only a synthetic manifest is needed to check the SDK selected at configure time.
+    $sdk = [Directory]::CreateDirectory((Join-Path $root.FullName 'fixture SDK')).FullName
+    $manifestFile = Join-Path $sdk 'manifest.json'
+    $manifest = @{
+        sdk_version = '0.6.3'
+        jmnc = @{ version = '0.6.3'; distribution = 'public-preview' }
+        runtime = @{ version = '0.6.3'; distribution = 'public-preview' }
+    }
+    Assert-PayloadRejected 'JMN_SDK_ROOT' { Assert-DaffyPublicSdk $setup }
+    foreach ($component in 'jmnc', 'runtime', '') {
+        if ($component) { $manifest[$component].distribution = 'private' }
+        [File]::WriteAllText($manifestFile, ($manifest | ConvertTo-Json -Depth 3))
+        $hash = (Get-FileHash -LiteralPath $manifestFile -Algorithm SHA256).Hash.ToLowerInvariant()
+        $sdkCache = $cache + "JMN_SDK_ROOT:PATH=$sdk" + "DAFFY_JMN_MANIFEST_SHA256:INTERNAL=$hash"
+        [File]::WriteAllLines($cacheFile, $sdkCache)
+        if ($component) {
+            Assert-PayloadRejected 'Public' { Assert-DaffyPublicSdk $setup }
+            $manifest[$component].distribution = 'public-preview'
+        }
+    }
+    $null = Assert-DaffyPublicSdk $setup
+    [File]::WriteAllLines($cacheFile, ($sdkCache + 'DAFFY_SAYA_KIT_ROOT:PATH='))
+    Assert-PayloadRejected 'Legacy' { Assert-DaffyPublicSdk $setup }
+    [File]::WriteAllLines($cacheFile, $sdkCache)
+    [File]::AppendAllText($manifestFile, ' ')
+    Assert-PayloadRejected 'manifest' { Assert-DaffyPublicSdk $setup }
+    [File]::WriteAllLines($cacheFile, $cache)
+
     foreach ($flag in 'DAFFY_TEST_WATCHDOG', 'DAFFY_WIN_ACCEPTANCE') {
         [File]::WriteAllLines($cacheFile, ($cache -replace "${flag}:BOOL=OFF", "${flag}:BOOL=ON"))
         Assert-PayloadRejected "$flag=OFF" { Get-DaffyWindowsPayload @options -RequireCache }

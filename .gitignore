@@ -17,6 +17,17 @@ __pycache__/
 *.dylib
 *.o
 node_modules/
-/sdk/
+# Standalone SDKs and local compiler output
+sdk/
+JMN_Public_*/
+jmn-sdk-*/
+jmn-sdk-*.tar*
+jmn-sdk-*.zip
+jmn-generated/
+*.jmn.h
+CMakeCache.txt
+CMakeFiles/
+*.vcxproj*
+*.tlog
 /.env
 /.env.*

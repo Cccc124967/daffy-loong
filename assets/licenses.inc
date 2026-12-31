@@ -3,7 +3,7 @@
 // https://github.com/MetaCubeX/mihomo/blob/Meta/LICENSE
 FC_LICENSE(105, "mihomo", "GNU GPL v3", "licenses/GPL-3.0.txt")
 FC_LICENSE(104, "flag-icons", "MIT", "flag-icons.LICENSE.txt")
-// Third-party notices from JMN Public 0.6.1, share/jmn/licenses/. The zlib notice
+// Third-party notices from JMN Public SDK, share/jmn/licenses/. The zlib notice
 // in core/third_party is identical to the SDK copy.
 FC_LICENSE(106, "yyjson", "MIT", "licenses/yyjson.txt")
 FC_LICENSE(107, "zlib", "zlib License", "../core/third_party/zlib/LICENSE")

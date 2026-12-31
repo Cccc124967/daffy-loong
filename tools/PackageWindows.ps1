@@ -26,7 +26,9 @@ if ([Path]::GetExtension($OutputPath) -ne '.zip' -or (Test-Path -LiteralPath $Ou
 }
 
 . "$PSScriptRoot/WindowsPayload.ps1"
-$payload = Get-DaffyWindowsPayload -ReleaseDir $ReleaseDir -RedistDir $RedistDir
+$payload = Get-DaffyWindowsPayload -ReleaseDir $ReleaseDir -RedistDir $RedistDir -RequireCache
+Assert-DaffyDesktopVersion $payload
+Assert-DaffyPublicSdk $payload
 $files = $payload.Files
 
 $readme = @'

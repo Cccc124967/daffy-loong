@@ -242,7 +242,7 @@ L3 网络动作没有入口。没有内核启停、系统代理、TUN、热点�
 
 ```powershell
 node --test tests/catalog.test.mjs tests/rpc.test.mjs tests/boards.test.mjs tests/plans.test.mjs tests/edits.test.mjs tests/history.test.mjs tests/pairing.test.mjs
-.\tests\native.ps1 -Jmn C:/sdk/jmn/0.6.1
+.\tests\native.ps1 -Jmn C:/sdk/jmn/0.6.3
 node examples/preview.mjs --check
 ```
 

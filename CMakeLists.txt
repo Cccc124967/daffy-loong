@@ -15,9 +15,8 @@ if(NOT "${FC_RELEASE_REPOSITORY}" STREQUAL "" AND NOT FC_RELEASE_REPOSITORY MATC
 endif()
 
 include(cmake/JmnSdkRoot.cmake)
-if(NOT EXISTS "${JMN_SDK_ROOT}/cmake/JmnSDK.cmake")
-    message(FATAL_ERROR "Set -DJMN_SDK_ROOT=<path to JMN Public SDK 0.6.1> (missing ${JMN_SDK_ROOT}/cmake/JmnSDK.cmake)")
-endif()
+include(cmake/WindowsPublicSdk.cmake)
+daffy_check_windows_sdk()
 include("${JMN_SDK_ROOT}/cmake/JmnSDK.cmake")
 include(cmake/Locales.cmake)
 

@@ -17,13 +17,13 @@
 
 ## 构建
 
-在 WSM 的源码根目录打开终端。使用 Xcode Command Line Tools、CMake 3.28 以上、Ninja、Python 3.9 以上、OpenSSL 3、Vulkan SDK 及对应架构的 JMN Public SDK 0.6.1。下面的路径对应本机环境。
+在 WSM 的源码根目录打开终端。使用 Xcode Command Line Tools、CMake 3.28 以上、Ninja、Python 3.9 以上、OpenSSL 3、Vulkan SDK 及对应架构的 JMN Public SDK 0.6.1。请按实际安装位置修改下方示例路径。
 
 ```sh
 export PATH="$HOME/Tools/bin:$PATH"
 export CC=/usr/bin/clang CXX=/usr/bin/clang++
 export VULKAN_SDK="$HOME/VulkanSDK/1.4.370.0/macOS"
-export JMN_SDK_ROOT="$HOME/JMN_Public_0.6.1/sdk/current"
+export JMN_SDK_ROOT="$HOME/sdk/jmn/0.6.1"
 export OPENSSL_ROOT_DIR="$HOME/Tools/openssl-3.5.10"
 cmake -S . -B build/full -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DJMN_SDK_ROOT="$JMN_SDK_ROOT" -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \

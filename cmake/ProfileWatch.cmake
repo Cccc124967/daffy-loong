@@ -1,6 +1,5 @@
 include_guard(GLOBAL)
-# Only consume a watcher exported by the SDK. The standalone Public SDK
-# omits it, in which case profile_watch.cpp compares the file every second.
+# Profile checks use only the standard library.
 add_library(fc_profile_watch STATIC "${CMAKE_CURRENT_LIST_DIR}/../src/profile_watch.cpp")
 target_compile_features(fc_profile_watch PUBLIC cxx_std_20)
 target_include_directories(fc_profile_watch PUBLIC "${CMAKE_CURRENT_LIST_DIR}/../src")
@@ -12,11 +11,3 @@ set_tests_properties(offline_profile_watch PROPERTIES TIMEOUT 40)
 if(MSVC)
     target_compile_options(fc_profile_watch PRIVATE /utf-8)
 endif()
-if(TARGET saya::file)
-    target_link_libraries(fc_profile_watch PRIVATE saya::file)
-else()
-    message(STATUS "Standalone SDK without Saya FileWatch. Using periodic configuration checks.")
-    return()
-endif()
-target_compile_definitions(fc_profile_watch PUBLIC FC_SAYA_WATCH=1)
-message(STATUS "Profile notifications: Saya FileWatch")
