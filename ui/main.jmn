@@ -185,6 +185,7 @@ import cpp "ip_session.h"
 }
 
 @View AppPages {
+    @Context font_scale: Float = 1
     let demo: fc::ConfigDemo
     @Event update_config: (fc::ConfigDemo) -> Void
     let network: fc::NetworkSettings
@@ -205,8 +206,10 @@ import cpp "ip_session.h"
         layout(width: .fill, height: .fill)
         stack(h: .stretch, v: .stretch)
         hit_test(policy: .passthrough)
-        ConfigRoute(wide: wide, demo: demo, draft_changed: { (dirty) => draft_changed = dirty; },
-                    change: { (next) => update_config(next); })
+        ConfigRoute(
+            wide: wide, font_scale: font_scale, demo: demo,
+            draft_changed: { (dirty) => draft_changed = dirty; },
+            change: { (next) => update_config(next); })
         // A settings cleanup must also discard a paused page's frozen records.
         for (version in std::array{log_generation}) key(version) {
             LogRoute(book: journal, wide: wide, style: prefs.log_style, erase: { clear_logs(); },
@@ -231,6 +234,10 @@ import cpp "ip_session.h"
 }
 
 @View PageStack {
+    @Context dark: Bool = true
+    @Context theme: UITheme = UITheme::dark_theme()
+    @Context font_scale: Float = 1
+    @Context daffy_background: Bool = false
     let ip: fc::IpSession
     @Event change_ip: (fc::IpSession) -> Void
     let network: fc::NetworkSettings
@@ -287,12 +294,16 @@ import cpp "ip_session.h"
             TrafficRoute(tick: tick, usage: usage, ip: ip, home: session.home, protection: network.guard_status(), timeout_ms: prefs.test_timeout_ms,
                          sizes: fc::TrafficMetrics(wide, window.height(), tight(window)),
                          change_ip: { (next) => change_ip(next); }, reset: { reset(); })
-            AppPages(wide: wide, network: network, prefs: prefs, active_renderer: active_renderer,
-                     demo: session.config, update_config: { (next) => update_config(next); },
-                     network_action: { (action) => network_action(action); },
-                     journal: journal, reload: { return reload(); }, clear_logs: { clear_logs(); },
-                     options: options, update_window: { (next) => update_window(next); },
-                     update_prefs: { (next) => update_prefs(next); })
+            // Keep appearance inputs explicit and start arguments on a new line.
+            // jmnc 0.6.3 can otherwise tie an inherited input to changes in wide.
+            AppPages(
+                dark: dark, theme: theme, font_scale: font_scale, daffy_background: daffy_background,
+                wide: wide, network: network, prefs: prefs, active_renderer: active_renderer,
+                demo: session.config, update_config: { (next) => update_config(next); },
+                network_action: { (action) => network_action(action); },
+                journal: journal, reload: { return reload(); }, clear_logs: { clear_logs(); },
+                options: options, update_window: { (next) => update_window(next); },
+                update_prefs: { (next) => update_prefs(next); })
         }
     }
 }

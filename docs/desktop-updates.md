@@ -35,8 +35,8 @@
 ```powershell
 cmake --build build/release-x64 --config Release --target AppUpdateTests RelaunchTests
 ctest --test-dir build/release-x64 -C Release -R "^offline_(AppUpdateTests|RelaunchTests)$" --output-on-failure
-$version = '0.1.1'
-$setup = "build/installer/$version/daffy-loong-setup.exe"
+$version = '0.1.2'
+$setup = "release/$version/daffy-loong-setup.exe"
 & build/release-x64/tests/Release/AppUpdateTests.exe $setup "v$version"
 Get-FileHash -LiteralPath $setup -Algorithm SHA256
 ```

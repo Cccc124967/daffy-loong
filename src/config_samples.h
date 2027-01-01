@@ -7,6 +7,16 @@ namespace fc {
 
 inline constexpr int whitelist_profile = 3;
 
+// Use rule mode so a later explicit Home selection can replace the fallback
+// in the managed runtime without copying a user's nodes into the saved file.
+inline constexpr char starter_yaml[] =
+    "mixed-port: 17891\n"
+    "allow-lan: false\n"
+    "mode: rule\n"
+    "log-level: info\n"
+    "rules:\n"
+    "  - MATCH,DIRECT\n";
+
 // Names are part of the emitted YAML. Only give an unmodified built-in a
 // localized display alias, never translate names entered by the user.
 inline std::string sample_label(Language lang, const std::string& id, const std::string& name) {

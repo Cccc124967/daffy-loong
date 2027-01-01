@@ -5,6 +5,34 @@
 
 namespace fc {
 namespace {
+void initialize_profile(DesktopPreview& session, const std::vector<Endpoint>& nodes) {
+    const auto& home = session.home;
+    if (!home.saved || home.selected >= 0 || home.mode != ProxyMode::rule ||
+        home.system_proxy || home.proxy_request || home.tun || !session.config.documents.empty() ||
+        !std::ranges::all_of(nodes, &Endpoint::retired)) return;
+
+    // An empty profiles directory can mean a deliberate deletion. Never
+    // repair an existing installation or treat an access error as absence.
+    namespace fs = std::filesystem;
+    const auto absent = [](const fs::path& path) {
+        std::error_code ec;
+        return !path.empty() && fs::symlink_status(path, ec).type() == fs::file_type::not_found &&
+               (!ec || ec == std::errc::no_such_file_or_directory);
+    };
+    for (auto file : {ini::File::profiles, ini::File::preview, ini::File::catalog, ini::File::route_binding})
+        if (!absent(ini::path(file))) return;
+    if (!absent(ini::path(ini::File::profiles).parent_path() / "profiles")) return;
+
+    auto next = session.config;
+    const auto lang = current_language();
+    if (!next.create(lang == Language::zh ? "默认配置" : "Default").empty()) return;
+    YamlWrite write;
+    if (!write.prepare(next, starter_yaml, lang).empty() || !write.commit(next, lang).empty()) return;
+    write.accept(next);
+    // The loader selects the only saved file without needing a second write.
+    session.config = std::move(next);
+}
+
 ProxyMode mode_of(const ConfigDemo& plans) {
     const auto& mode = plans.profile().mode;
     return mode == "global" ? ProxyMode::global : mode == "direct" ? ProxyMode::direct : ProxyMode::rule;
@@ -93,6 +121,7 @@ struct EditorCore {
 
 DesktopPreview initial_session(Home home, const std::vector<Endpoint>& nodes) {
     auto session = load_desktop_session(std::move(home), nodes);
+    initialize_profile(session, nodes);
     auto& plans = session.config;
     // Unmodified templates share the managed listener. Imported port values
     // always come from the document and must actually be accepted by the core.

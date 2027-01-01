@@ -72,7 +72,7 @@
   "home.node.cipher": "加密方式",
   "home.node.count": "{} 个节点",
   "home.node.dragHint": "可拖动节点或整组",
-  "home.node.feedHint": "例如 iKuuu 或优兔",
+  "home.node.feedHint": "例如 出差用",
   "home.node.feedName": "订阅名称",
   "home.node.feedNotice": "链接和订阅内容将按当前用户加密保存。",
   "home.node.feedUrl": "订阅链接",

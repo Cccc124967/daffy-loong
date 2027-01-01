@@ -81,6 +81,40 @@ function Get-DaffyPayloadItem([string] $Path, [switch] $Directory) {
     return $item
 }
 
+function Get-DaffyReleaseTarget {
+    param(
+        [Parameter(Mandatory)] [string] $Version,
+        [Parameter(Mandatory)]
+        [ValidateSet('daffy-loong-setup.exe', 'daffy-loong-windows-x64.zip', 'daffy-loong-windows-x64-preview.zip')]
+        [string] $Name,
+        [string] $RequestedPath,
+        [switch] $CheckOnly
+    )
+    if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Invalid release version.' }
+    $root = [Path]::GetFullPath("$PSScriptRoot/../release")
+    $folder = [Path]::Combine($root, $Version)
+    $target = [Path]::Combine($folder, $Name)
+    # Legacy output arguments can confirm the destination, never redirect it.
+    if ($RequestedPath -and [Path]::GetFullPath($RequestedPath, $PWD.ProviderPath) -ne $target) {
+        throw "Release output must be $target"
+    }
+    if (!$CheckOnly) {
+        foreach ($dir in $root, $folder) {
+            $null = [Directory]::CreateDirectory($dir)
+            $null = Get-DaffyPayloadItem $dir -Directory
+        }
+        if (Test-Path -LiteralPath $target) { throw "Existing release preserved. $target" }
+    }
+    return $target
+}
+
+function New-DaffyPackageStage {
+    $build = [Directory]::CreateDirectory([Path]::GetFullPath("$PSScriptRoot/../build"))
+    $null = Get-DaffyPayloadItem $build.FullName -Directory
+    $stage = Join-Path $build.FullName ("package-windows-" + [Guid]::NewGuid().ToString('N'))
+    return (New-Item -ItemType Directory -Path $stage -ErrorAction Stop).FullName
+}
+
 function Get-DaffyWindowsPayload {
     [CmdletBinding()]
     param(

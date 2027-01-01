@@ -297,6 +297,23 @@ rules: ['MATCH,Default']
     CHECK(!profile_document(h, active.config, catalog, port, resolve, true).document);
 }
 
+void starter_route() {
+    ConfigDemo plans;
+    load(plans, starter_yaml);
+    const auto direct = Reader(body(profile_document({}, plans, {}, port, resolve, false))).parse();
+    CHECK(direct.require("rules").list().size() == 1);
+    CHECK(direct.require("rules").list().back().scalar() == "MATCH,DIRECT");
+    CHECK(!direct.find("proxies") && !direct.find("proxy-providers"));
+    Home home;
+    home.selected = 0;
+    const auto selected = Reader(body(profile_document(home, plans, catalog, port, resolve, true))).parse();
+    CHECK(selected.require("proxies").list().size() == 1);
+    CHECK(selected.require("rules").list().back().scalar() ==
+          "MATCH," + selected.require("proxies").list().front().require("name").scalar());
+    CHECK(plans.yaml == starter_yaml);
+    CHECK(!profile_document(home, plans, {}, port, resolve, true).document);
+}
+
 void changed_fallback() {
     auto home = linked_home();
     DesktopPreview session(home, catalog);
@@ -363,6 +380,7 @@ int main() try {
     template_bindings();
     legacy_binding();
     pinned_profiles();
+    starter_route();
     changed_fallback();
     std::cout << "PASS profile routing, DNS, extensions, credentials isolation\n";
     return 0;

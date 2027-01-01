@@ -1,0 +1,11 @@
+jmn_add_application(TraceUiTests trace.jmn)
+set_target_properties(TraceUiTests PROPERTIES EXCLUDE_FROM_ALL TRUE WIN32_EXECUTABLE FALSE)
+set_source_files_properties("${JMN_SDK_ROOT}/share/jmn/ui_application_main.cpp" PROPERTIES HEADER_FILE_ONLY TRUE)
+set_property(SOURCE trace.cpp APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_BINARY_DIR}/jmn-generated/TraceUiTests/jmn_application.jmn.h")
+target_sources(TraceUiTests PRIVATE trace.cpp)
+target_include_directories(TraceUiTests PRIVATE ../../src ../../assets ../../core/include ../../strict/include ../../hotspot/include)
+target_compile_definitions(TraceUiTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_options(TraceUiTests PRIVATE /utf-8 /bigobj /Od)
+add_test(NAME offline_TraceUiTests COMMAND TraceUiTests)
+set_tests_properties(offline_TraceUiTests PROPERTIES TIMEOUT 30)

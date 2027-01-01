@@ -75,7 +75,7 @@ void report_health(const core::health::Report& r) noexcept try {
 
 int receive_feed(Home& home) {
     using namespace fc::feed;
-    if (isatty(0) || std::ranges::any_of(subscriptions(),[](auto& s){return s.name=="Ikuuu" && !s.removed;})) return 5;
+    if (isatty(0) || std::ranges::any_of(subscriptions(),[](auto& s){return s.name=="FixtureFeed" && !s.removed;})) return 5;
     std::string buffer;
     char part[16384];
     for (;;) {
@@ -98,7 +98,7 @@ int receive_feed(Home& home) {
     const auto nodes=feed::detail::parse_for_cache(s.body);
     if (!nodes.error.empty() || !merge(s,nodes.nodes)) return 9;
     Change change;
-    if (!prepare(change,"Ikuuu",-1).empty()) return 10;
+    if (!prepare(change,"FixtureFeed",-1).empty()) return 10;
     if (!stage(change.id,change.version,s)) return 11;
     auto stored=feed::read(change.id,change.version);
     if (!stored || stored->body!=s.body || stored->location!=s.location ||
@@ -112,7 +112,7 @@ int receive_feed(Home& home) {
 int source() {
     for (int i=1;i<int(subscriptions().size());i++) {
         const auto& sub=subscriptions()[i];
-        if (sub.name=="Ikuuu" && sub.real() && !sub.removed) return i;
+        if (sub.name=="FixtureFeed" && sub.real() && !sub.removed) return i;
     }
     return -1;
 }

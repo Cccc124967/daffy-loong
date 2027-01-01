@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-set(DAFFY_LOONG_VERSION 0.1.1)
+set(DAFFY_LOONG_VERSION 0.1.2)
 if(CMAKE_HOST_APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     project(daffy-loong VERSION ${DAFFY_LOONG_VERSION} LANGUAGES C CXX OBJCXX)
     include(cmake/MacDesktop.cmake)
@@ -204,6 +204,10 @@ target_link_libraries(FuckingClashTunService PRIVATE advapi32 shell32 user32 ole
 add_dependencies(FuckingClash FuckingClashTunService)
 
 enable_testing()
+add_subdirectory(tests/trace_ui)
+add_test(NAME offline_PageAppearance
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/page_appearance.py"
+            "${JMN_SDK_ROOT}/bin/jmnc.exe" "${CMAKE_CURRENT_SOURCE_DIR}/ui/main.jmn")
 foreach(target IN ITEMS TunServiceInstallTests TunServiceIdentityTests)
     add_executable(${target} EXCLUDE_FROM_ALL)
     set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests")

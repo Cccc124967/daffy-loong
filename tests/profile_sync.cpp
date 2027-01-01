@@ -68,6 +68,44 @@ Home select_endpoint(Home, const std::string&) { std::abort(); }
 using namespace fc;
 namespace fs = std::filesystem;
 
+void check_first_launch() {
+    const auto base = ini::path(ini::File::profiles).parent_path();
+    const auto folder = base / "profiles";
+    const std::vector<Endpoint> retired{{.id = "legacy", .retired = true}};
+    CHECK(!initial_session({}, endpoints()).config.stored() && !fs::exists(folder));
+    CHECK(!initial_session({.saved = false}, {}).config.stored() && !fs::exists(folder));
+    CHECK(ini::write(ini::File::profiles, "[profiles]\nwhitelist=removed\n"));
+    CHECK(!initial_session({}, {}).config.stored() && !fs::exists(folder));
+    CHECK(fs::remove(ini::path(ini::File::profiles)));
+
+    auto first = initial_session({}, retired);
+    const auto& plans = first.config;
+    CHECK(plans.stored() && plans.documents.size() == 1 && !plans.modified() && !profile_changed(plans));
+    CHECK(plans.yaml == starter_yaml && !plans.profile().allow_lan && plans.profile().mixed_port == 17891);
+    CHECK(plans.profile().nodes.empty() && plans.profile().groups.empty());
+    CHECK(first.home.mode == ProxyMode::rule && first.home.yaml_target == "DIRECT");
+    CHECK(!first.home.system_proxy && !first.home.tun && first.home.selected == -1);
+    CHECK(std::distance(fs::directory_iterator(folder), fs::directory_iterator{}) == 1);
+    const auto file = base / profile_file_label(plans);
+    CHECK(initial_session({}, {}).config.yaml == starter_yaml);
+
+    auto selected = first;
+    selected.update_home(load_home(), endpoints());
+    ProfileSync sync;
+    TitleFeedback feedback;
+    CHECK(sync.change_home(first, selected, feedback) && !sync.home_pending());
+    CHECK(initial_session(load_home(), endpoints()).home.yaml_target.empty());
+    CHECK(selected.config.yaml == starter_yaml);
+    CHECK(fs::remove(ini::path(ini::File::route_binding)));
+    const std::string edit = "mixed-port: 17991\nmode: rule\nrules: ['MATCH,REJECT']\n";
+    std::ofstream(file, std::ios::binary) << edit;
+    CHECK(initial_session({}, {}).config.yaml == edit);
+    std::ofstream(file, std::ios::binary) << "rules: [";
+    CHECK(!initial_session({}, {}).config.stored() && fs::file_size(file) == 8);
+    CHECK(fs::remove(file));
+    CHECK(!initial_session({}, {}).config.stored() && fs::is_empty(folder));
+}
+
 void check_sync() {
     const auto dir = profile_watch_directory();
     CHECK(!dir.empty());
@@ -268,6 +306,7 @@ int main() try {
 #else
     CHECK(SetEnvironmentVariableW(L"LOCALAPPDATA", temp.c_str()));
 #endif
+    check_first_launch();
     check_sync();
     check_reselected_route(true);
     check_reselected_route(false);

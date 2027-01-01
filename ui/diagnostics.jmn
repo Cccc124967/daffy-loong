@@ -348,38 +348,42 @@ func trace_indices(count: Int, y: Float, viewport: Float) -> List<Int> {
     let entries: List<fc::diag::Row>
     @Event inspect: (fc::diag::Row) -> Void
     @State bar: ScrollMetrics
-    node {
-        layout(width: .fill, height: 32, pad_left: 12, pad_right: 22)
-        linear(axis: .horizontal, gap: 9, cross: .center)
-        paint(color: glass_fill(dark, daffy_background, tone(dark, 0x202B3E, 0xEDF2FA)), radius: 7)
-        Column(width: 0, grow: 1, cross: .start) {
-            Label(value: fc::tr(lang, "diag.hostProcess"), size: 12.5, color: sub(dark))
-        }
-        Column(width: 98, cross: .start) {
-            Label(value: fc::tr(lang, "diag.inbound"), size: 12.5, color: sub(dark))
-        }
-        Column(width: 0, grow: 1, cross: .start) {
-            Label(value: fc::tr(lang, "diag.chainRule"), size: 12.5, color: sub(dark))
-        }
-        Spacer(width: 14)
-    }
-    Spacer(height: 6)
-    ScrollView(height: 0, grow: 1, chain: false, elastic: motion && bar.max_y > 0,
-               offset_y: bar.y, on_metrics: { (m) => bar = m; }) {
-        bars {
-            ScrollBar(metrics: bar, thickness: 4, track_color: clear(), thumb_color: tone(dark, 0x465671, 0xC1D0E7),
-                      on_seek: { (y) => bar.y = y; })
-        }
+    // Both this view and TraceRows must pass the pane's remaining height to the
+    // scroll viewport. An auto-sized group measures its grow-only child at zero.
+    Column(width: .fill, height: 0, grow: 1, cross: .stretch) {
         node {
-            layout(width: .fill, height: int(entries.size()) * 62, pad_right: 10)
-            stack(h: .stretch, v: .start)
-            for (i in trace_indices(int(entries.size()), bar.y, bar.viewport_height)) key(entries[i].id) {
-                node {
-                    layout(width: .fill, height: 58)
-                    stack(h: .stretch, v: .stretch)
-                    transform(translate_y: i * 62)
-                    transition(enabled: motion, translate_y: TweenSpec::ease_out(.18))
-                    TraceLine(item: entries[i], inspect: { inspect(entries[i]); })
+            layout(width: .fill, height: 32, pad_left: 12, pad_right: 22)
+            linear(axis: .horizontal, gap: 9, cross: .center)
+            paint(color: glass_fill(dark, daffy_background, tone(dark, 0x202B3E, 0xEDF2FA)), radius: 7)
+            Column(width: 0, grow: 1, cross: .start) {
+                Label(value: fc::tr(lang, "diag.hostProcess"), size: 12.5, color: sub(dark))
+            }
+            Column(width: 98, cross: .start) {
+                Label(value: fc::tr(lang, "diag.inbound"), size: 12.5, color: sub(dark))
+            }
+            Column(width: 0, grow: 1, cross: .start) {
+                Label(value: fc::tr(lang, "diag.chainRule"), size: 12.5, color: sub(dark))
+            }
+            Spacer(width: 14)
+        }
+        Spacer(height: 6)
+        ScrollView(height: 0, grow: 1, chain: false, elastic: motion && bar.max_y > 0,
+                   offset_y: bar.y, on_metrics: { (m) => bar = m; }) {
+            bars {
+                ScrollBar(metrics: bar, thickness: 4, track_color: clear(), thumb_color: tone(dark, 0x465671, 0xC1D0E7),
+                          on_seek: { (y) => bar.y = y; })
+            }
+            node {
+                layout(width: .fill, height: int(entries.size()) * 62, pad_right: 10)
+                stack(h: .stretch, v: .start)
+                for (i in trace_indices(int(entries.size()), bar.y, bar.viewport_height)) key(entries[i].id) {
+                    node {
+                        layout(width: .fill, height: 58)
+                        stack(h: .stretch, v: .stretch)
+                        transform(translate_y: i * 62)
+                        transition(enabled: motion, translate_y: TweenSpec::ease_out(.18))
+                        TraceLine(item: entries[i], inspect: { inspect(entries[i]); })
+                    }
                 }
             }
         }
@@ -395,26 +399,28 @@ func trace_indices(count: Int, y: Float, viewport: Float) -> List<Int> {
     let filtered: Bool
     let truncated: Bool
     @State selected: std::optional<fc::diag::Row> = std::nullopt
-    Row(width: .fill, gap: 9, height: 30) {
-        SectionTitle(title: fc::tr(lang, "diag.active"), glyph: fc::Glyph::connections)
-        Label(value: valid ? std::to_string(entries.size()) : "—", size: 14, weight: 600, color: sub(dark))
-        Spacer()
-        if (truncated) { IpTag(title: fc::tr(lang, "diag.partial"), state: .warning) }
-        if (valid) { IpTag(title: fc::tr(lang, "diag.live")) }
-    }
-    Spacer(height: 10)
-    if (!ready) {
-        TracePlaceholder(glyph: fc::Glyph::server, title: "diag.startCore", note: "diag.onlyCore")
-    } else if (!valid) {
-        TracePlaceholder(glyph: fc::Glyph::connections, title: "diag.noFrame", note: "diag.retrying")
-    } else if (entries.empty()) {
-        TracePlaceholder(glyph: filtered ? fc::Glyph::search : fc::Glyph::connections,
-                         title: filtered ? "diag.noMatches" : "diag.empty", note: filtered ? "diag.change" : "diag.brief")
-    } else {
-        TraceList(entries: entries, inspect: { (v) => selected = v; })
-    }
-    if (selected.has_value()) {
-        TraceDialog(item: selected.value(), retired: { selected = std::nullopt; })
+    Column(width: .fill, height: 0, grow: 1, cross: .stretch) {
+        Row(width: .fill, gap: 9, height: 30) {
+            SectionTitle(title: fc::tr(lang, "diag.active"), glyph: fc::Glyph::connections)
+            Label(value: valid ? std::to_string(entries.size()) : "—", size: 14, weight: 600, color: sub(dark))
+            Spacer()
+            if (truncated) { IpTag(title: fc::tr(lang, "diag.partial"), state: .warning) }
+            if (valid) { IpTag(title: fc::tr(lang, "diag.live")) }
+        }
+        Spacer(height: 10)
+        if (!ready) {
+            TracePlaceholder(glyph: fc::Glyph::server, title: "diag.startCore", note: "diag.onlyCore")
+        } else if (!valid) {
+            TracePlaceholder(glyph: fc::Glyph::connections, title: "diag.noFrame", note: "diag.retrying")
+        } else if (entries.empty()) {
+            TracePlaceholder(glyph: filtered ? fc::Glyph::search : fc::Glyph::connections,
+                             title: filtered ? "diag.noMatches" : "diag.empty", note: filtered ? "diag.change" : "diag.brief")
+        } else {
+            TraceList(entries: entries, inspect: { (v) => selected = v; })
+        }
+        if (selected.has_value()) {
+            TraceDialog(item: selected.value(), retired: { selected = std::nullopt; })
+        }
     }
 }
 

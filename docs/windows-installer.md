@@ -31,7 +31,9 @@ pwsh -File tools/BuildWindowsInstaller.ps1 -ReleaseDir build/release-x64/Release
 pwsh -File tools/BuildWindowsInstaller.ps1 -ReleaseDir build/release-x64/Release
 ```
 
-默认产物为 `build/installer/<版本>/daffy-loong-setup.exe`。同名文件已存在时脚本停止，可传 `-OutputDir` 选择新目录。默认从 Visual Studio 查找 x64 CRT，也可传 `-RedistDir`。版本来自 CMake 缓存，修改版本后须重新配置和构建。构建输出列出文件大小和 SHA-256。脚本不替发布者签名，也不会安装、上传或发布。签名后要重新核对最终文件的哈希值。
+**成品只写入项目根目录的 `release/<版本>/`。** 安装包固定为 `daffy-loong-setup.exe`。如需便携包，运行 `pwsh -File tools/PackageWindows.ps1 -ReleaseDir build/release-x64/Release`，同目录生成 `daffy-loong-windows-x64.zip`，附带离线预览时文件名为 `daffy-loong-windows-x64-preview.zip`。版本来自 CMake 缓存，修改版本后须重新配置和构建。
+
+`-ReleaseDir` 指向已编译的输入目录。预检和打包中间文件留在 `build/`。同名成品已存在时停止并保留原文件。`-OutputDir` 和 `-OutputPath` 仅兼容与固定目标一致的旧命令。默认从 Visual Studio 查找 x64 CRT，也可传 `-RedistDir`。脚本输出 SHA-256，不会安装、上传或发布，也不替发布者签名。签名后要重新核对最终文件的哈希值。
 
 请使用独立解包的 JMN Public SDK 和全新的构建目录。Windows 桌面配置时会检查 SDK 编译器与运行库的发行类型、版本、平台及清单文件哈希。安装包和便携包脚本都会检查清单是否与配置时一致，拒绝旧的外部文件监听源码配置，并核对主程序版本和发布仓库。正式安装包的大小上限为 128 MiB，签名后也要检查最终大小。
 
@@ -39,7 +41,7 @@ pwsh -File tools/BuildWindowsInstaller.ps1 -ReleaseDir build/release-x64/Release
 
 [安装脚本](../installer/windows/daffy-loong.iss)在代码中检查当前会话的单实例互斥体。手动安装和卸载要求程序已退出。应用内更新通过一次性事件请求退出，最多等待 60 秒，不强制关闭进程。卸载预检在用户确认后的 `usUninstall` 执行，失败时按 [Inno Setup 的 Abort 事件规则](https://jrsoftware.org/ishelp/topic_isxfunc_abort.htm)中止删除。
 
-[清单测试](../tests/windows_payload.ps1)检查白名单、构建开关、平台、文件格式、缺失或空模块和重解析点。[生命周期测试](../tests/windows_installer.ps1)单独编译低权限测试安装器，在 build 下使用占位文件和模拟的服务、保护结果。它不登记系统卸载项，不创建快捷方式，不执行产品程序，不改写开机启动项。测试覆盖安装目录、版本回退保护、运行中拦截、安装、更新交接、过期请求、修复、异常中止、卸载和外来文件保留。
+[清单测试](../tests/windows_payload.ps1)检查成品路径、同名文件保护、白名单、构建开关、平台、文件格式、缺失或空模块和重解析点。[生命周期测试](../tests/windows_installer.ps1)单独编译低权限测试安装器，在 build 下使用占位文件和模拟的服务、保护结果。它不登记系统卸载项，不创建快捷方式，不执行产品程序，不改写开机启动项。测试覆盖安装目录、版本回退保护、运行中拦截、安装、更新交接、过期请求、修复、异常中止、卸载和外来文件保留。
 
 ## 发布前的实机检查
 

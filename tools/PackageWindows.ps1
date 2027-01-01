@@ -1,6 +1,6 @@
 #requires -Version 7.0
 # Package an existing Windows Release build. No build, downloads or application launch.
-# pwsh -File tools/PackageWindows.ps1 -IncludePreview -OutputPath build/daffy-loong-x64.zip
+# pwsh -File tools/PackageWindows.ps1 -ReleaseDir build/release-x64/Release -IncludePreview
 using namespace System.IO
 using namespace System.IO.Compression
 
@@ -15,20 +15,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $buildRoot = [Path]::GetFullPath("$PSScriptRoot/../build")
-$runId = [Guid]::NewGuid().ToString('N')
-$stageDir = Join-Path $buildRoot "package-windows-$runId"
-if (!$OutputPath) {
-    $OutputPath = Join-Path $buildRoot "daffy-loong-windows-x64-$runId.zip"
-}
-$OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
-if ([Path]::GetExtension($OutputPath) -ne '.zip' -or (Test-Path -LiteralPath $OutputPath)) {
-    throw "Choose an unused .zip output path. Existing files are preserved. $OutputPath"
-}
 
 . "$PSScriptRoot/WindowsPayload.ps1"
 $payload = Get-DaffyWindowsPayload -ReleaseDir $ReleaseDir -RedistDir $RedistDir -RequireCache
 Assert-DaffyDesktopVersion $payload
 Assert-DaffyPublicSdk $payload
+$zipName = if ($IncludePreview) { 'daffy-loong-windows-x64-preview.zip' } else { 'daffy-loong-windows-x64.zip' }
+$OutputPath = Get-DaffyReleaseTarget -Version $payload.Version -Name $zipName -RequestedPath $OutputPath
 $files = $payload.Files
 
 $readme = @'
@@ -41,7 +34,8 @@ daffy-loong · Windows x64
 视频就绪后，侧栏和卡片变为半透明玻璃，卡片自带的风景、地标和星光会收起。关闭彩蛋即可恢复原样。
 单独切换虚拟网卡（TUN）不会触发变身。系统代理和 TUN 开关都会实际更改 Windows 网络设置。
 
-内置方案使用首页选中的线路。请先导入订阅或手动添加节点并选好线路，再保存和应用方案。
+全新安装首次启动会保存一份通用直连配置，默认关闭系统代理、TUN 和局域网共享。
+需要代理时请安装内核，导入自己的订阅或手动添加节点，选中线路后再按需开启系统代理或 TUN。
 更新订阅时会提示跳过的条目数。旧缓存中无法转换的链接不会列入候选，请更新订阅或更换来源。
 局域网共享仅在本次启动后明确应用方案时生效。请核对绑定地址、允许和拒绝网段后选择「应用并共享」。
 共享使用原混合端口，仅支持 HTTP 和 SOCKS5 的 TCP 连接。关闭共享后也要应用。系统代理开关不控制共享。
@@ -59,7 +53,7 @@ if ($IncludePreview) {
 }
 
 $readme += "`r`n`r`n可选功能 MCP 默认关闭。需要时让本地 AI 客户端使用 Node.js 启动 mcp/server.mjs，在设置中复制配置并逐次授权。请保留 mcp 文件夹。"
-$null = New-Item -ItemType Directory -Path $stageDir
+$stageDir = New-DaffyPackageStage
 $null = New-Item -ItemType Directory -Path (Join-Path $stageDir 'mcp')
 $hashes = [System.Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
 foreach ($name in $files.Keys) {
@@ -70,9 +64,9 @@ $readmePath = Join-Path $stageDir '说明.txt'
 [File]::WriteAllText($readmePath, ($readme -replace '\r?\n', "`r`n") + "`r`n", [Text.UTF8Encoding]::new($true))
 $hashes.Add('说明.txt', (Get-FileHash -LiteralPath $readmePath -Algorithm SHA256).Hash)
 
-$null = [Directory]::CreateDirectory([Path]::GetDirectoryName($OutputPath))
-[ZipFile]::CreateFromDirectory($stageDir, $OutputPath, [CompressionLevel]::Optimal, $false, [Text.Encoding]::UTF8)
-$archive = [ZipFile]::OpenRead($OutputPath)
+$stagedZip = "$stageDir.zip"
+[ZipFile]::CreateFromDirectory($stageDir, $stagedZip, [CompressionLevel]::Optimal, $false, [Text.Encoding]::UTF8)
+$archive = [ZipFile]::OpenRead($stagedZip)
 try {
     foreach ($entry in $archive.Entries) {
         $name = $entry.FullName
@@ -85,6 +79,7 @@ try {
     }
     if ($hashes.Count) { throw "Missing entries. $($hashes.Keys -join ', ')" }
 } finally { $archive.Dispose() }
+[File]::Move($stagedZip, $OutputPath, $false)
 
 [pscustomobject]@{
     Zip = $OutputPath

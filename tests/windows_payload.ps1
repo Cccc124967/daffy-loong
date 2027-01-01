@@ -20,6 +20,41 @@ if ($build.Attributes -band [FileAttributes]::ReparsePoint) { throw "Linked buil
 $name = 'windows-payload-' + [Guid]::NewGuid().ToString('N')
 $root = New-Item -ItemType Directory -Path (Join-Path $build.FullName $name)
 try {
+    # Load a copy from a disposable project so tests never touch real packages.
+    & {
+        $project = [Directory]::CreateDirectory((Join-Path $root.FullName 'test project')).FullName
+        $tools = [Directory]::CreateDirectory((Join-Path $project 'tools')).FullName
+        Copy-Item -LiteralPath "$PSScriptRoot/../tools/WindowsPayload.ps1" -Destination $tools
+        . "$tools/WindowsPayload.ps1"
+        $output = Join-Path $project 'release'
+        $folder = Join-Path $output '1.2.3'
+        $name = 'daffy-loong-setup.exe'
+        $null = Get-DaffyReleaseTarget '1.2.3' $name -CheckOnly
+        if (Test-Path -LiteralPath $output) { throw 'CheckOnly created a release directory' }
+        $stage = New-DaffyPackageStage
+        if ([Path]::GetDirectoryName($stage) -ne (Join-Path $project 'build')) { throw 'Unexpected staging area' }
+        Assert-PayloadRejected 'Invalid release version' { Get-DaffyReleaseTarget '../1.2.3' $name }
+        Assert-PayloadRejected 'Release output' { Get-DaffyReleaseTarget '1.2.3' $name (Join-Path $stage $name) }
+        Assert-PayloadRejected 'Release output' { Get-DaffyReleaseTarget '1.2.3' $name "$folder/../1.2.4/$name" }
+        $null = New-Item -ItemType Junction -Path $output -Target $stage
+        try { Assert-PayloadRejected 'linked payload' { Get-DaffyReleaseTarget '1.2.3' $name } }
+        finally { Remove-Item -LiteralPath $output }
+        $null = [Directory]::CreateDirectory($output)
+        $null = New-Item -ItemType Junction -Path $folder -Target $stage
+        try { Assert-PayloadRejected 'linked payload' { Get-DaffyReleaseTarget '1.2.3' $name } }
+        finally { Remove-Item -LiteralPath $folder }
+        if (Get-ChildItem -LiteralPath $stage -Force) { throw 'Output escaped via a junction' }
+        foreach ($file in $name, 'daffy-loong-windows-x64.zip', 'daffy-loong-windows-x64-preview.zip') {
+            $expected = Join-Path $folder $file
+            if ((Get-DaffyReleaseTarget '1.2.3' $file) -cne $expected -or
+                (Get-DaffyReleaseTarget '1.2.3' $file $expected) -cne $expected) { throw 'Unexpected package location' }
+            [File]::WriteAllText($expected, 'preserve')
+            Assert-PayloadRejected 'Existing release preserved' { Get-DaffyReleaseTarget '1.2.3' $file }
+            $null = Get-DaffyReleaseTarget '1.2.3' $file -CheckOnly
+            if ([File]::ReadAllText($expected) -cne 'preserve') { throw 'Release was modified' }
+        }
+    }
+
     $release = [Directory]::CreateDirectory((Join-Path $root.FullName 'Release')).FullName
     $crt = [Directory]::CreateDirectory((Join-Path $root.FullName 'CRT')).FullName
     $mcp = [Directory]::CreateDirectory((Join-Path $release 'mcp')).FullName
@@ -121,7 +156,7 @@ try {
     $null = New-Item -ItemType Junction -Path $module -Target $crt
     try { Assert-PayloadRejected 'linked payload input' { Get-DaffyWindowsPayload @options -RequireCache } }
     finally { Remove-Item -LiteralPath $module }
-    Write-Output 'PASS Windows payload allowlist, cache flags, version, platform, binaries, modules and links'
+    Write-Output 'PASS Windows release paths, existing files, payload allowlist, cache flags, version, platform, binaries, modules and links'
 } finally {
     $target = Get-Item -LiteralPath $root.FullName
     if ($target.Parent.FullName -ne $build.FullName -or $target.Name -cne $name -or

@@ -1,0 +1,22 @@
+import "std"
+import "../../ui/base.jmn"
+import "../../ui/diagnostics.jmn"
+
+@Application(theme: theme_for(true)) TraceUi {
+    @State rows: List<fc::diag::Row> = {}
+    @State tick: Int = 0
+    Window(title: "Trace layout test", initial_width: 864, initial_height: 672,
+           background: canvas_bg(true)) {
+        provide(dark: true, motion: false) {
+            Pane(width: .fill, height: .fill, grow: 0, inner: 18) {
+                node {
+                    timer(restart: tick, delay_ms: 40, on_timeout: {
+                        tick = tick + 1;
+                        if (rows.size() != fixture::rows.size()) rows = fixture::rows;
+                    })
+                }
+                TraceRows(entries: rows, ready: true, valid: true, filtered: false, truncated: false)
+            }
+        }
+    }
+}

@@ -177,7 +177,7 @@ void clean(Memory& memory) {
 void legacy(Memory& memory, const fs::path& root, bool cold) {
     // The old importer persisted only a name, but preview.ini could refer to
     // one of its six generated IDs. Never bind that ID to an unrelated exit.
-    std::string catalog = "[catalog]\nentries=s001,s002\ns001.name=Ikuuu\ns002.name=Other\n";
+    std::string catalog = "[catalog]\nentries=s001,s002\ns001.name=FixtureFeed\ns002.name=Other\n";
     if (cold) {
         Snapshot s;
         s.location = address;
@@ -219,11 +219,11 @@ void legacy(Memory& memory, const fs::path& root, bool cold) {
         CHECK(!node_count(primary) && !NodeDirectory(home.catalog_revision).count(primary));
         const auto original = stored(0);
         memory.reply.body = "proxies: []";
-        CHECK(service.add("Ikuuu", address, false));
+        CHECK(service.add("FixtureFeed", address, false));
         finish(service, home, "feed.empty");
         memory.reply.body = initial;
         memory.block = true;
-        const auto ticket = service.add("Ikuuu", address, false);
+        const auto ticket = service.add("FixtureFeed", address, false);
         CHECK(ticket);
         wait_until([&] { return memory.calls == 2; });
         service.cancel(ticket);
@@ -232,13 +232,13 @@ void legacy(Memory& memory, const fs::path& root, bool cold) {
         CHECK(subscriptions()[primary] == pending && stored(0) == original);
 
         home = select_subscription(home, secondary); // Filling an existing tab must not select the last tab.
-        CHECK(service.add("  Ikuuu  ", address, false));
+        CHECK(service.add("  FixtureFeed  ", address, false));
         finish(service, home);
         CHECK(memory.calls == 3 && home.subscription == primary && subscriptions()[primary].usage_known);
     }
     check_route();
     const auto bound = subscriptions()[primary];
-    CHECK(bound.real() && !bound.needs_link() && bound.name == "Ikuuu" && !home.last_update(primary).empty());
+    CHECK(bound.real() && !bound.needs_link() && bound.name == "FixtureFeed" && !home.last_update(primary).empty());
     const auto fields = ini::read(ini::File::catalog);
     CHECK(fields && fields->at("entries") == "s001,s002" && fields->at("s001.snapshot") == bound.snapshot);
     const NodeDirectory visible(home.catalog_revision);
@@ -248,7 +248,7 @@ void legacy(Memory& memory, const fs::path& root, bool cold) {
     const auto cache = stored(1);
     if (cold) return;
 
-    CHECK(service.add("Ikuuu", address, false));
+    CHECK(service.add("FixtureFeed", address, false));
     finish(service, home, "home.catalog.usedName");
     CHECK(memory.calls == 3 && stored(1) == cache);
     memory.reply.body = changed;
