@@ -12,15 +12,20 @@
   "maintenance.restartTitle": "重启以切换渲染后端",
   "maintenance.installTitle": "安装桌面程序更新",
   "maintenance.restartBody": "已保存渲染设置。现在重启并切换到{}吗？",
-  "maintenance.installBody": "daffy-loong {} 已校验。现在打开安装向导吗？将更新系统程序目录里的全部组件，保留订阅、设置和内核。便携版会安装到系统程序目录。",
+  "maintenance.installBody": "daffy-loong {} 已校验。现在打开安装向导吗？更新将沿用原安装目录，保留订阅、设置和内核。首次安装可选择目录。",
   "maintenance.laterHint": "选择“稍后”会在下次启动时切换。请先保存临时修改。",
   "maintenance.unsaved": "请先保存或放弃未保存的 YAML 修改。",
   "maintenance.stopCore": "请先等待更新结束，并停止本程序启动的内核。",
   "maintenance.later": "稍后",
   "maintenance.now": "立即重启",
-  "maintenance.setupHint": "请先保存临时修改。向导需要管理员授权，点“安装”后程序才会退出。安装完成后可选择启动新版。",
+  "maintenance.setupHint": "点「安装」后会暂停本程序的代理、TUN 和内核，期间流量可能直连。安装完成时保留「启动」勾选，新版会尝试恢复之前的连接。",
   "maintenance.setupPreparing": "正在打开安装向导…",
   "maintenance.setupFailed": "未能交接安装，请关闭向导后重试",
   "maintenance.setupClosed": "向导已关闭，当前版本继续运行",
-  "maintenance.setupBlocked": "请先解除保护，断开代理和 TUN，并停止内核"
+  "maintenance.setupBlocked": "网络或内核状态尚未稳定，请稍后重试。",
+  "maintenance.setupProtected": "防泄露保护或网络锁仍在生效。更新不会自动解除保护，请先在设置里确认并关闭。",
+  "maintenance.setupSharing": "请先关闭代理热点。更新后如需局域网共享，请重新应用共享设置。",
+  "maintenance.setupInterrupted": "未能安全暂停连接，已中止更新。请检查网络状态后重试。",
+  "maintenance.resumeFailed": "未能恢复更新前的连接，请检查内核、TUN 和代理状态。",
+  "maintenance.corePaused": "更新前内核已停止。点击重试可按当前配置启动内核，代理需另行开启。"
 }

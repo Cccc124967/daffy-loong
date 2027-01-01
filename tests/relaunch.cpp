@@ -3,6 +3,7 @@
 #include "update_detail.h"
 #include "setup_fixture.h"
 #include "setup_run.h"
+#include "update_resume.h"
 #include <windows.h>
 #include <filesystem>
 #include <fstream>
@@ -98,10 +99,28 @@ void setup_cases(const fs::path& root) {
                               mode == cancel ? Relaunch::setup_closed : Relaunch::setup_failed;
         auto pending = setup::run(base, package, "v1.0.0", start, 10);
         CHECK(permission && WaitForSingleObject(permission.get(), 0) == WAIT_TIMEOUT);
+        if (pending.permit) CHECK(pending.token == last && pending.target == package.version && pending.live());
         if (mode == closed_late) CHECK(SetEvent(pending.loader.get()));
-        if (mode == expired) pending.requested -= 10000;
+        if (mode == expired) pending.requested -= 55000;
+        const UpdateNetworkState previous{true, true, true};
+        if (mode == install) {
+            UpdateTransition flow;
+            using Step = UpdateTransition::Step;
+            CHECK(flow.next({previous}, pending.live()) == Step::prepare);
+            CHECK(resume::save(base, pending.token, pending.target, previous));
+            flow.before = previous;
+            CHECK(flow.next({.live = {true, false, true}, .busy = true}, pending.live()) == Step::wait);
+            CHECK(WaitForSingleObject(permission.get(), 0) == WAIT_TIMEOUT);
+            CHECK(flow.next({}, pending.live()) == Step::permit);
+        }
         CHECK(std::move(pending).finish(mode != blocked) == expected);
         CHECK(WaitForSingleObject(permission.get(), 0) == (mode == install ? WAIT_OBJECT_0 : WAIT_TIMEOUT));
+        std::string args = "--fc-resume=";
+        for (const wchar_t ch : last) args += static_cast<char>(ch); // validated ASCII hex
+        const auto state = resume::take(base, args, package.version);
+        if (mode == install) CHECK(state == previous);
+        else CHECK(!state);
+        CHECK(!resume::take(base, args, package.version));
         CHECK(!OpenEventW(EVENT_MODIFY_STATE, FALSE, (L"Local\\daffy-loong.Update." + last).c_str()));
         CHECK(fs::exists(updates / last / setup::filename) == (mode != launch_failure && mode != cancel));
         setup::cleanup(base);

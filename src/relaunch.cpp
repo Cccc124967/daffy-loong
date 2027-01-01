@@ -46,7 +46,7 @@ bool begin_relaunch(std::shared_ptr<const AppPackage> package) {
     return pending;
 }
 
-Relaunch poll_relaunch(bool) {
+Relaunch poll_relaunch() {
     if (!pending) return Relaunch::idle;
     pending = false;
     accepted = true;
@@ -58,6 +58,7 @@ bool restarting() { return accepted; }
 #else
 #include "app_update.h"
 #include "setup_run.h"
+#include "update_resume.h"
 #include "local_ini.h"
 #include "process_handoff.h"
 #include <future>
@@ -100,12 +101,25 @@ setup::Handoff launch(const std::shared_ptr<const AppPackage>& package) {
     return launch_successor(image) ? Relaunch::accepted : Relaunch::failed;
 }
 std::future<setup::Handoff> work;
+std::optional<setup::Handoff> pending;
+std::optional<UpdateNetworkState> startup;
+bool saved = false;
 bool accepted = false;
 bool installing = false;
 } // namespace
 
 void cleanup_previous_setup() noexcept {
     try { setup::cleanup(ini::path(ini::File::ui).parent_path()); } catch (...) {}
+}
+
+void read_update_resume(std::string_view args) {
+    const auto base = ini::path(ini::File::ui).parent_path();
+    startup = resume::take(base, args, "v" FC_APP_VERSION);
+    resume::cleanup(base);
+}
+
+std::optional<UpdateNetworkState> take_update_resume() {
+    return std::exchange(startup, {});
 }
 
 bool await_predecessor(std::string_view args) {
@@ -119,22 +133,44 @@ bool await_predecessor(std::string_view args) {
 }
 
 bool begin_relaunch(std::shared_ptr<const AppPackage> package) {
-    if (accepted || work.valid()) return false;
+    if (accepted || preparing_relaunch()) return false;
     installing = bool(package);
     try { work = std::async(std::launch::async, launch, std::move(package)); }
     catch (...) { return false; }
     return true;
 }
-Relaunch poll_relaunch(bool install_allowed) {
+Relaunch poll_relaunch() {
+    if (pending) return Relaunch::setup_ready;
     if (!work.valid()) return Relaunch::idle;
     if (work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return Relaunch::preparing;
     try {
-        auto result = work.get().finish(install_allowed);
+        auto handoff = work.get();
+        if (handoff.permit) {
+            pending.emplace(std::move(handoff));
+            return Relaunch::setup_ready;
+        }
+        const auto result = handoff.result;
         accepted = result == Relaunch::accepted;
         return result;
     } catch (...) { return installing ? Relaunch::setup_failed : Relaunch::failed; }
 }
-bool preparing_relaunch() { return work.valid(); }
+bool setup_waiting() { return pending && pending->live(); }
+bool save_update_resume(UpdateNetworkState state) {
+    if (saved || !setup_waiting()) return false;
+    saved = resume::save(ini::path(ini::File::ui).parent_path(), pending->token, pending->target, state);
+    return saved && setup_waiting();
+}
+Relaunch finish_setup(bool allow) {
+    if (!pending) return Relaunch::setup_failed;
+    auto handoff = std::move(*pending);
+    pending.reset();
+    const bool staged = std::exchange(saved, false);
+    const auto result = std::move(handoff).finish(allow && staged);
+    accepted = result == Relaunch::accepted;
+    if (staged && !accepted) resume::discard(ini::path(ini::File::ui).parent_path(), handoff.token);
+    return result;
+}
+bool preparing_relaunch() { return work.valid() || pending.has_value(); }
 bool restarting() { return accepted; }
 } // namespace fc
 #endif

@@ -146,6 +146,7 @@ int main(int argc, char** argv) {
     if (args && std::string_view(args).starts_with("--accept-"))
         return windows_acceptance(args);
 #endif
+    fc::read_update_resume(args ? args : "");
     fc::set_tun_service_provider([](fc::DesktopCore& core) {
         const auto selected = core.tun_image();
         if (!selected) return fc::TunServiceResult::mismatch;

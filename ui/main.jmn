@@ -504,7 +504,8 @@ import cpp "ip_session.h"
                               go: { (dest) => page = dest; },
                               retry: {
                                   const auto state = fc::home_proxy().activity();
-                                  if (!state.pending && state.prepare == fc::PreparePhase::failed) {
+                                  if (!state.pending && (state.prepare == fc::PreparePhase::failed ||
+                                      state.prepare == fc::PreparePhase::stopped)) {
                                       fc::home_proxy().begin_prepare();
                                       poll_core();
                                   }
@@ -568,6 +569,7 @@ func starting_size(preferred: Float, area: Int, dpi: Float) -> Float {
                           options = next;
                       },
                       poll_core: {
+                          if (fc::pausing_for_update()) return;
                           auto incoming = fc::desktop_core().logs().take();
                           if (!incoming.empty()) {
                               auto logs = journal;
@@ -714,8 +716,7 @@ func starting_size(preferred: Float, area: Int, dpi: Float) -> Float {
                           network = std::move(state);
                       },
                       journal: journal, started: {
-                          fc::home_proxy().recover(feedback);
-                          fc::home_proxy().begin_prepare();
+                          fc::start_desktop_network(feedback);
                           fc::home_proxy().poll(session, fc::endpoints(), feedback);
                           proxy_state = fc::home_proxy().activity();
                           auto reading = ip;

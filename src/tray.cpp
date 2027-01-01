@@ -325,7 +325,9 @@ LRESULT CALLBACK tray_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam
                 tray.exiting = PostMessageW(hwnd, WM_CLOSE, 0, 0) != FALSE;
                 return 0;
             }
-            if (!visible && tray.poll) tray.poll();
+            // Disabled windows can also defer JMN timers while the wizard is
+            // open. Finish pending ownership checks before taking a snapshot.
+            if ((!visible || tray.in_setup) && tray.poll) tray.poll();
             if (!preparing_relaunch() && !restarting() &&
                 poll_hook_timer(tray.read_home, tray.publish_tray_home, tray.timer_feedback)) {
                 tray.exiting = PostMessageW(hwnd, WM_CLOSE, 0, 0) != FALSE;

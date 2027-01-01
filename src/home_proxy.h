@@ -5,6 +5,7 @@
 #include "service_route.h"
 #include "system_proxy.h"
 #include "title_feedback.h"
+#include "update_network.h"
 #include <chrono>
 #include <future>
 
@@ -16,7 +17,7 @@ inline constexpr bool core_requires_manual_install = false;
 #endif
 
 enum class TunServiceResult { ok, cancelled, missing, mismatch, busy, failed };
-enum class PreparePhase { preparing, ready, failed, missing_config, invalid_config, missing_core, missing_route };
+enum class PreparePhase { preparing, ready, failed, missing_config, invalid_config, missing_core, missing_route, stopped };
 using TunServiceProvider = std::function<TunServiceResult(DesktopCore&)>;
 void set_tun_service_provider(TunServiceProvider provider);
 
@@ -66,6 +67,13 @@ public:
     void finish_profile(const ConfigDemo* committed);
     const mihomo::RuntimeIssue& profile_issue() const { return issue_; }
     bool stop(const TitleFeedback& feedback);
+    UpdateNetworkView update_network() const;
+    bool stop_for_update(const TitleFeedback&);
+    void poll_update_stop(const TitleFeedback&);
+    bool update_stop_failed() const { return update_stop_failed_; }
+    void idle_after_update();
+    void restore_after_update(bool proxy, bool tun);
+    void cancel_update_stop(UpdateNetworkState before);
     void recover(const TitleFeedback& feedback);
     void shutdown() noexcept;
 private:
@@ -98,6 +106,9 @@ private:
     Step step_ = Step::idle;
     bool queued_ = false, mismatch_ = false, started_ = false, tun_ = false, tun_switching_ = false;
     bool warm_ = false, profile_applying_ = false;
+    bool update_stop_ = false, update_stop_failed_ = false;
+    std::optional<UpdateNetworkState> resume_, rollback_;
+    void resume_poll(const DesktopPreview&, const std::vector<Endpoint>&, const TitleFeedback&);
     bool repair_pending_ = false;
     PreparePhase prepare_ = PreparePhase::preparing;
     bool missing_core_ = false, submitted_ = false;

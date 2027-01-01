@@ -9,7 +9,7 @@
 
 #ifdef FixtureRoot
   #define ProductKey "daffy-loong.isolated.test"
-  #define InstallDir FixtureRoot + "\app"
+  #define InstallDir FixtureRoot + "\daffy-loong"
   #define InstanceName "Local\daffy-loong.fixture." + FixtureId
 #else
   #define ProductKey "daffy-loong.windows.x64"
@@ -29,10 +29,20 @@ SetupIconFile=..\..\assets\app.ico
 SetupArchitecture=x64
 ArchitecturesAllowed=x64os
 MinVersion=10.0
-DefaultDirName={#InstallDir}
 DefaultGroupName=daffy-loong
+#ifdef FixtureRoot
+DefaultDirName={code:FixtureDirectory}
 UsePreviousAppDir=no
-DisableDirPage=yes
+#else
+DefaultDirName={#InstallDir}
+UsePreviousAppDir=yes
+#endif
+DisableDirPage=auto
+AlwaysShowDirOnReadyPage=yes
+AppendDefaultDirName=yes
+AllowNetworkDrive=no
+AllowUNCPath=no
+DirExistsWarning=no
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
 DisableReadyPage=no
@@ -64,6 +74,8 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Messages]
+zh.SelectDirBrowseLabel=点击“浏览”选择其他磁盘或文件夹，向导会自动添加 daffy-loong。个人设置和内核保留在用户数据目录。
+en.SelectDirBrowseLabel=Browse to choose another drive or folder. Setup adds daffy-loong. Settings and the core stay in your user data folder.
 zh.WelcomeLabel1=欢迎安装 daffy-loong
 zh.WelcomeLabel2=即将为这台电脑安装 [name/ver]。%n%n安装会保留已有设置、订阅和线路。请先从系统托盘退出正在运行的 daffy-loong。%n%n安装包不含 mihomo 内核。安装过程不会下载内核或开启代理。
 zh.FinishedHeadingLabel=daffy-loong 已安装
@@ -76,16 +88,20 @@ en.ConfirmUninstall=Uninstall %1?%n%nThis removes the application, shortcuts and
 [CustomMessages]
 zh.Launch=启动 daffy-loong
 en.Launch=Start daffy-loong
-zh.UpdateWelcome=即将为这台电脑更新 daffy-loong。%n%n请保持程序运行，点击「安装」后程序会自行退出。更新将保留设置、订阅、线路和已下载的 mihomo 内核。
-en.UpdateWelcome=This will update daffy-loong for everyone on this PC.%n%nLeave the app open. It will exit when you click Install. Your settings, subscriptions, routes and downloaded mihomo core will be kept.
+zh.UpdateWelcome=请保持 daffy-loong 运行，点击「安装」后程序会自行退出。更新期间流量可能直连。%n%n从 v0.1.1 或 v0.1.2 更新后，请手动恢复连接。从 v0.1.3 起，程序会在安装前暂停自己的代理、TUN 和内核。保留完成页的启动勾选，新版将尝试恢复之前的状态。%n%n更新会保留设置、订阅、线路和已下载的 mihomo 内核。
+en.UpdateWelcome=Leave daffy-loong open until you click Install. Traffic may connect directly during the update.%n%nIf updating from v0.1.1 or v0.1.2, reconnect manually afterwards. Starting with v0.1.3, the app pauses its proxy, TUN and core before installation. Leave Launch checked to let the new app try to restore them.%n%nSettings, subscriptions, routes and the downloaded mihomo core will be kept.
 zh.UpdateExpired=更新请求无效或已过期。请回到 daffy-loong 重新发起更新。
 en.UpdateExpired=This update request is invalid or expired. Start the update again in daffy-loong.
 zh.UpdateVersion=无法确认安装包比已安装的版本更新。请检查已安装的版本，必要时手动修复。
 en.UpdateVersion=Setup could not confirm that this update is newer. Check your installed version and repair it manually if needed.
 zh.UpdateBusy=程序还未完全退出。请确认所有用户都已退出 daffy-loong，再重试。
 en.UpdateBusy=The app is still running. Exit daffy-loong in all sessions and try again.
-zh.BadDirectory=安装目录必须是系统程序目录下的 daffy-loong 文件夹。请检查目录是否被重定向。
-en.BadDirectory=Setup requires the daffy-loong directory under Program Files. Check for a redirected directory.
+zh.BadDirectory=请选择本地固定磁盘上的 daffy-loong 文件夹，例如 D:\Apps\daffy-loong。路径最多 200 个字符，不支持目录链接。磁盘需支持 Windows 文件权限。
+en.BadDirectory=Choose a daffy-loong folder on a fixed local drive with Windows permissions, such as D:\Apps\daffy-loong. Use at most 200 characters and no directory links.
+zh.Occupied=该文件夹已存在。请选择其他位置，向导会新建专用的 daffy-loong 文件夹。
+en.Occupied=This folder already exists. Choose another location so setup can create a dedicated daffy-loong folder.
+zh.MoveInstall=更新和修复必须使用原安装目录。若要更换位置，请先卸载再重新安装，个人设置和订阅会保留。
+en.MoveInstall=Updates and repairs must use the original folder. To move the app, uninstall and reinstall. Your settings and subscriptions will be kept.
 zh.Newer=已安装较新版本。请使用相同或更新版本的安装包。
 en.Newer=A newer version is installed. Use the same or a newer installer.
 zh.InUse=请从系统托盘退出 daffy-loong，再重新操作。
@@ -111,8 +127,13 @@ Name: "{commondesktop}\daffy-loong"; Filename: "{app}\daffy-loong.exe"; WorkingD
 
 [Run]
 Filename: "{app}\daffy-loong.exe"; Description: "{cm:Launch}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent unchecked runasoriginaluser; Check: not IsDesktopUpdate
-Filename: "{app}\daffy-loong.exe"; Description: "{cm:Launch}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: IsDesktopUpdate
+Filename: "{app}\daffy-loong.exe"; Parameters: "--fc-resume={code:ResumeToken}"; Description: "{cm:Launch}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: IsDesktopUpdate
 #endif
+
+[Dirs]
+; Setup creates the protected application directory before copying files.
+; Remove it on uninstall only if empty.
+Name: "{app}"; Flags: uninsalwaysuninstall
 
 [Files]
 #include PayloadInclude
@@ -159,6 +180,11 @@ end;
 function IsDesktopUpdate: Boolean;
 begin
   Result := UpdateNonce <> '';
+end;
+
+function ResumeToken(Param: String): String;
+begin
+  Result := UpdateNonce;
 end;
 
 function ParseUpdate: Boolean;
@@ -220,7 +246,7 @@ begin
   Ready := OpenReadyEvent(EventModifyState, 0, 'Local\daffy-loong.Update.' + UpdateNonce);
   if Ready <> 0 then begin
     if SignalReadyEvent(Ready) <> 0 then
-      Result := WaitForPermit(Permit, 10000) = 0;
+      Result := WaitForPermit(Permit, 55000) = 0;
     CloseKernelHandle(Ready);
   end;
   CloseKernelHandle(Permit);
@@ -237,14 +263,7 @@ begin
   Result := (Attr = $FFFFFFFF) or ((Attr and ReparsePoint) = 0);
 end;
 
-function ValidLocation: Boolean;
-var
-  Path: String;
-begin
-  Path := ExpandConstant('{app}');
-  Result := (CompareText(Path, ExpandConstant('{#InstallDir}')) = 0) and
-    PlainPath(Path) and PlainPath(Path + '\mcp');
-end;
+#include "location.iss"
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
@@ -252,11 +271,8 @@ var
   OldVersion, NewVersion: Int64;
   I: Integer;
 begin
-  Result := '';
-  if not ValidLocation then begin
-    Result := CustomMessage('BadDirectory');
-    Exit;
-  end;
+  Result := LocationError(ExpandConstant('{app}'));
+  if Result <> '' then Exit;
 #ifdef FixtureRoot
   Existing := ExpandConstant('{param:FixtureVersion|}');
 #else
@@ -276,6 +292,12 @@ begin
     if Result <> '' then Exit;
   end;
 
+  { Check we can actually prepare the target before asking the desktop to stop. }
+  if not PrepareLocation then begin
+    Result := CustomMessage('BadDirectory');
+    Exit;
+  end;
+
   { User has now clicked Install. Cancelling before this point leaves the app
     alive. Never terminate processes or try to release another process's lock. }
   if IsDesktopUpdate then begin
@@ -291,7 +313,7 @@ begin
   if DesktopInUse then begin
     if IsDesktopUpdate then Result := CustomMessage('UpdateBusy')
     else Result := CustomMessage('InUse');
-  end else if not ValidLocation then Result := CustomMessage('BadDirectory');
+  end else Result := LocationError(ExpandConstant('{app}'));
 end;
 
 function Verified(const FileName, Expected: String): Boolean;
@@ -339,7 +361,8 @@ var
 begin
   { usUninstall follows the user's confirmation and precedes deletion. }
   if CurUninstallStep <> usUninstall then Exit;
-  if not ValidLocation then StopUninstall('BadDirectory');
+  if LocationError(ExpandConstant('{app}')) <> '' then StopUninstall('BadDirectory');
+  if not PinLocation(False) then StopUninstall('BadDirectory');
   if DesktopInUse then StopUninstall('InUse');
   if not (Verified('fc-strict-unlock.exe', '{#UnlockHash}') and
           Verified('daffy-loong-tun-service.exe', '{#ServiceHash}') and
@@ -351,6 +374,7 @@ begin
   if Check = 3 then StopUninstall('Locked');
   if Check <> 0 then StopUninstall('Unverified');
   if RunHelper('daffy-loong-tun-service.exe', '--uninstall') <> 0 then StopUninstall('TunBusy');
+  ReleaseLocation;
 #ifndef FixtureRoot
   { Preserve StartupApproved and entries owned by other paths or arguments. }
   if RegQueryStringValue(HKCU, RunKey, EntryName, Command) and

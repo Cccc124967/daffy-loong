@@ -89,16 +89,21 @@ struct Handoff {
     Handle permit{nullptr, CloseHandle};
     Handle loader{nullptr, CloseHandle};
     ULONGLONG requested = 0;
+    std::wstring token;
+    std::string target;
     Handoff(Relaunch status) : result(status) {}
-    Handoff(Handle signal, Handle process)
+    Handoff(Handle signal, Handle process, std::wstring nonce, std::string version)
         : result(Relaunch::accepted), permit(std::move(signal)), loader(std::move(process)),
-          requested(GetTickCount64()) {}
+          requested(GetTickCount64()), token(std::move(nonce)), target(std::move(version)) {}
+    bool live() const {
+        // Keep a margin inside Inno's 55 s window, including a stalled UI.
+        return permit && GetTickCount64() - requested < 45000 &&
+               WaitForSingleObject(loader.get(), 0) == WAIT_TIMEOUT;
+    }
     Relaunch finish(bool allowed) && {
         if (!permit) return result;
         if (!allowed) return Relaunch::setup_blocked;
-        // Stay inside Inno's 10 s approval window even after a stalled UI.
-        if (GetTickCount64() - requested >= 8000 || WaitForSingleObject(loader.get(), 0) != WAIT_TIMEOUT)
-            return Relaunch::setup_failed;
+        if (!live()) return Relaunch::setup_failed;
         return SetEvent(permit.get()) ? Relaunch::accepted : Relaunch::setup_failed;
     }
 };
@@ -160,7 +165,7 @@ Handoff run(const fs::path& base, const AppPackage& package, std::string_view cu
     staging.loader_active = true;
     HANDLE events[]{ready.get(), child.get()};
     switch (WaitForMultipleObjects(2, events, FALSE, timeout)) {
-    case WAIT_OBJECT_0: return Handoff(std::move(permit), std::move(child));
+    case WAIT_OBJECT_0: return Handoff(std::move(permit), std::move(child), token, package.version);
     case WAIT_OBJECT_0 + 1:
         staging.loader_active = false;
         return Relaunch::setup_closed;

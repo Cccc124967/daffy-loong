@@ -117,9 +117,21 @@ bool HomeProxy::poll_system(const TitleFeedback& feedback) {
     auto issue = os_.poll();
     if (!issue) return false;
     if (os_job_ == SystemJob::disable) {
-        complete_disable(feedback, std::exchange(stop_after_disable_, false), *issue);
+        const bool stop_core = std::exchange(stop_after_disable_, false);
+        if (update_stop_ && !issue->empty()) {
+            // An external write revokes the old claim. Do not stop the
+            // listener on an uncertain restore, or reclaim a changed proxy.
+            update_stop_failed_ = true;
+            if (!active()) detach();
+            feedback.error(*issue);
+        } else if (!complete_disable(feedback, stop_core, *issue) && update_stop_) {
+            update_stop_failed_ = true;
+        }
     } else if (os_job_ == SystemJob::recover) {
-        if (!issue->empty()) feedback.error(*issue);
+        if (!issue->empty()) {
+            resume_.reset();
+            feedback.error(*issue);
+        }
     } else if (os_job_ == SystemJob::watch) {
         if (!active()) detach();
         if (!issue->empty()) feedback.error(*issue);
@@ -272,7 +284,91 @@ bool HomeProxy::complete_disable(const TitleFeedback& feedback, bool stop_core, 
     return issue.empty();
 }
 
-bool HomeProxy::stop(const TitleFeedback& feedback) { return disable(feedback, true); }
+bool HomeProxy::stop(const TitleFeedback& feedback) {
+    resume_.reset();
+    return disable(feedback, true);
+}
+
+UpdateNetworkView HomeProxy::update_network() const {
+    const auto status = activity();
+    const auto core = core_.view(current_language());
+    UpdateNetworkView view;
+    view.live = {core.running, active(), false};
+    view.busy = core.busy || status.pending || status.prepare == PreparePhase::preparing || resume_.has_value();
+    view.checking = status.checking;
+    view.failed = restoring() || status.mismatch || (core.can_stop && !core.running && !core.busy) ||
+                  (update_stop_ && update_stop_failed_);
+    if (auto* control = core_.network_controller()) {
+        const auto net = control->snapshot();
+        const auto& ap = net.hotspot;
+        view.live.tun = net.tun.has_value();
+        view.protected_session = protection_locked(net);
+        view.sharing = net.hotspot_owner || net.lock.hotspot_reserved ||
+                       ap.pending != hotspot::Operation::none || !ap.session.stopped_confirmed ||
+                       ap.session.phase == hotspot::Phase::cleanup_required || (!ap.worker.ok() && ap.start_dispatched);
+        view.busy |= !net.ready();
+        if (!view.busy && (core.running || update_stop_)) {
+            view.failed |= !net.tun_known || net.core_running != core.running ||
+                           (update_stop_ && net.result != network::Error::none);
+        }
+    }
+    return view;
+}
+
+bool HomeProxy::stop_for_update(const TitleFeedback& feedback) {
+    const auto view = update_network();
+    if (update_stop_ || view.checking || view.blocker()) return false;
+    update_stop_ = true;
+    update_stop_failed_ = false;
+    if (view.live.core && !stop(feedback)) update_stop_failed_ = true;
+    return !update_stop_failed_;
+}
+
+void HomeProxy::poll_update_stop(const TitleFeedback& feedback) {
+    if (!update_stop_) return;
+    if (os_.busy() && !poll_system(feedback)) return;
+    // Never run normal TUN reconciliation, health watches or warm-up during
+    // this interval. The saved TUN intent belongs to the next instance.
+    if (!rollback_) return;
+    const auto view = update_network();
+    if (view.busy || view.checking) return;
+    const auto before = *std::exchange(rollback_, {});
+    update_stop_ = false;
+    if (view.failed || view.protected_session || view.sharing || active()) return;
+    if (before.core) restore_after_update(before.proxy, before.tun);
+}
+
+void HomeProxy::cancel_update_stop(UpdateNetworkState before) {
+    if (update_stop_) rollback_ = before;
+}
+
+void HomeProxy::idle_after_update() {
+    warm_ = started_ = tun_ = false;
+    tun_result_.reset();
+    resume_.reset();
+    prepare_ = PreparePhase::stopped;
+}
+
+void HomeProxy::restore_after_update(bool proxy, bool tun) {
+    if (active() || protected_session()) return;
+    idle_after_update();
+    resume_ = UpdateNetworkState{true, proxy, tun};
+    begin_prepare();
+}
+
+void HomeProxy::resume_poll(const DesktopPreview& session, const std::vector<Endpoint>& nodes,
+                            const TitleFeedback& feedback) {
+    if (!resume_ || activity().pending || os_.busy()) return;
+    const auto wanted = *std::exchange(resume_, {});
+    if (!session.home.saved || session.home.tun != wanted.tun || tun_result_ ||
+        tun_ != wanted.tun || restoring() || protected_session() || !core_.speed_route()) {
+        feedback.warning("maintenance.resumeFailed");
+        return;
+    }
+    // Consume before starting any asynchronous work. A failed attempt or
+    // later user action must never re-arm a background proxy request.
+    if (wanted.proxy && !active()) submit(session, nodes, feedback, true);
+}
 
 bool HomeProxy::apply_tun(const DesktopPreview& session, const std::vector<Endpoint>& nodes,
                           const TitleFeedback& feedback) {
@@ -339,6 +435,7 @@ bool HomeProxy::change(const Home& before, DesktopPreview& next, const std::vect
                        const TitleFeedback& feedback) {
     auto& home = next.home;
     const bool toggle = std::exchange(home.proxy_request, false);
+    if (toggle || home.tun != before.tun) resume_.reset();
     const bool requested = home.system_proxy;
     home.system_proxy = active();
     const bool tun_changed = home.tun != before.tun;
@@ -481,7 +578,20 @@ bool HomeProxy::inputs_changed(const DesktopPreview& session) const {
 
 void HomeProxy::poll(const DesktopPreview& session, const std::vector<Endpoint>& nodes,
                      const TitleFeedback& feedback) {
+    if (update_stop_) return poll_update_stop(feedback);
     if (os_.busy() && (!poll_system(feedback) || os_.busy())) return;
+    // A changed or unreadable Home preference invalidates the handoff.
+    // In particular do not enter the ordinary TUN path on a stale request.
+    if (resume_ && (!session.home.saved || session.home.tun != resume_->tun) &&
+        !building_.valid() && !activity().pending && !submitted_) {
+        idle_after_update();
+        feedback.warning("maintenance.resumeFailed");
+        return;
+    }
+    if (prepare_ == PreparePhase::stopped) {
+        if (!core_.view(current_language()).running) return;
+        prepare_ = PreparePhase::ready;
+    }
     if (auto* controller = core_.network_controller()) {
         const auto net = controller->snapshot();
         // During a protected restart the controller owns the listener and
@@ -510,6 +620,10 @@ void HomeProxy::poll(const DesktopPreview& session, const std::vector<Endpoint>&
         (inputs_changed(session) || missing_core_ != core_.missing_image())) begin_prepare();
     if (prepare_ == PreparePhase::preparing) {
         prepare_poll(session, nodes, feedback);
+        if (resume_ && prepare_ != PreparePhase::preparing && prepare_ != PreparePhase::ready) {
+            resume_.reset();
+            feedback.error("maintenance.resumeFailed");
+        }
         return;
     }
     else if (!profile_applying_ && prepare_ == PreparePhase::failed && step_ == Step::idle) {
@@ -525,6 +639,12 @@ void HomeProxy::poll(const DesktopPreview& session, const std::vector<Endpoint>&
             auto* controller = core_.network_controller();
             if (!controller || controller->snapshot().ready()) prepare_ = PreparePhase::failed;
         }
+    }
+    if (resume_ && (prepare_ != PreparePhase::ready || !session.home.saved ||
+                    session.home.tun != resume_->tun)) {
+        resume_.reset();
+        feedback.warning("maintenance.resumeFailed");
+        return;
     }
     if (prepare_ == PreparePhase::ready && !tun_result_ && !activity().pending && session.home.tun != tun_)
         apply_tun(session, nodes, feedback);
@@ -555,6 +675,10 @@ void HomeProxy::poll(const DesktopPreview& session, const std::vector<Endpoint>&
             }
             settle_tun(actual);
         }
+    }
+    if (resume_ && prepare_ == PreparePhase::ready && !activity().pending) {
+        resume_poll(session, nodes, feedback);
+        return;
     }
     if (!profile_applying_ && !active() && step_ == Step::idle && started_ && !tun_ && !warm_) {
         const auto view = core_.view(current_language());

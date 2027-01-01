@@ -5,9 +5,12 @@
 **0.1.0 用户需要手动升级一次。** 退出旧程序后，双击 0.1.1 或更高版本的 `daffy-loong-setup.exe`。无需先卸载。旧版无法识别新版安装包。0.1.1 起，首次安装、手动修复和应用内更新共用同一个安装包。
 
 1. 在「设置 → 窗口与维护 → 桌面程序」点「检查更新」。发现新版后点「下载」。启用自动更新后，程序会在开启时、启动时和之后每 24 小时检查一次，自动下载新版。有已校验的安装包等待确认时暂停检查。自动更新默认关闭，旧版保存的偏好会沿用。
-2. 下载完成后先保存或放弃未保存的 YAML 修改，等待内核任务结束。如果启用了网络保护、代理或 TUN，请先在程序里手动解除保护并断开。若本程序的内核仍在运行，请在「mihomo 内核 → 内核管理」中停止它。首页可能已预热内核，即使系统代理关闭，也可能需要这一步。
-3. 确认安装并允许 Windows 管理员授权。**此时保持旧程序运行**，在安装向导中点击「安装」后，旧程序会自行退出。安装完成页默认勾选启动新版，可取消勾选。
-4. 覆盖安装会更新主程序及配套文件，保留个人设置、订阅、线路和已下载的 mihomo。便携版执行此操作后会为所有用户安装到 `%ProgramFiles%\daffy-loong`，保留原便携目录。下次请从开始菜单打开新版，并核对开机启动项与外部 MCP 客户端的路径。
+2. 保存或放弃未保存的 YAML 修改，等待内核任务结束。更新不会自行解除防泄露保护、网络锁或关闭正在共享的代理热点。如果这些功能正在生效，请先确认是否可以中断，再手动关闭。
+3. 打开安装向导并允许 Windows 管理员授权。保持旧程序运行，直到在向导里点「安装」。这时旧程序才会释放自己接管的系统代理，停止 TUN 和自有内核，确认停妥后退出。**更新期间连接会中断，流量可能直连。**
+4. 保留完成页的「启动」勾选。新版会按更新前的开关状态尝试启动自有内核，确认 TUN 和监听器就绪后再恢复系统代理。原本已停止的内核在这次启动中保持停止。TUN 服务升级可能要求再次授权。局域网监听仍需手动应用共享设置。
+5. 覆盖安装沿用原安装目录，保留个人设置、订阅、线路和已下载的 mihomo。若从便携版首次安装，可在向导中[选择位置](windows-installer.md#选择安装位置)，原便携目录保留。下次请从开始菜单打开新版，并核对开机启动项与外部 MCP 客户端的路径。
+
+自动暂停与恢复要求发起更新的旧程序和目标安装包都支持这项功能。已发布的 v0.1.1 和 v0.1.2 发起更新时仍需按旧版提示手动停止代理、TUN 和内核。手动双击安装包不交接网络状态。
 
 桌面更新与 mihomo 更新使用独立的来源和开关。安装包不含 mihomo。检查和下载遵循当前 Windows 用户的代理策略，不改写系统代理。安装器不启用代理或 TUN。启动新版后可能按原设置请求恢复 TUN。macOS 尚未接入桌面更新。
 
@@ -16,15 +19,16 @@
 - 检查或下载时可以取消。安装前，已校验的下载暂存在内存中，退出程序后需重新下载。检查接口返回 HTTP 404 时，请确认仓库可访问且已有正式 Release。
 - 点「打开安装向导」后，程序把安装包写入 `%LOCALAPPDATA%\FuckingClash\updates` 下的独立临时目录，再次核对文件摘要才启动向导。取消后尝试立即清理。成功交接后由下次启动的程序清理，保留其他文件。
 - 取消管理员授权、在点击「安装」前关闭向导，或者打开向导后 15 分钟内未完成确认，旧程序都会继续运行。请关闭过期向导，回到设置重新发起安装。
-- 点击「安装」后，向导先检查安装目录和已安装版本，再通过本次更新专用的事件请求旧程序退出。程序会复查内核和网络状态。向导等候许可最多 10 秒，获准后再等候程序退出最多 60 秒。没有收到许可或程序仍被占用时停止安装。安装成功后，向导通过 `runasoriginaluser` 请求以原用户身份启动。
+- 点击「安装」后，向导先检查安装目录和已安装版本，再通过本次更新专用的事件请求旧程序退出。旧程序先保存恢复记录，再异步停机，最长 45 秒内复核实际状态。向导等候许可最多 55 秒，获准后再等候程序退出最多 60 秒。停机失败或状态不明时不授权安装。已安全停机但交接中断时，仍在运行的旧程序会尝试恢复。
+- 记录只包含内核、系统代理、TUN 三个开关及验证信息，使用当前用户的 DPAPI 加密，绑定本次安装请求、目标版本、Windows 会话和具体文件。仅安装完成页以原用户身份启动的新版可消费一次，15 分钟后失效。取消启动、超时或手动启动不会重放本次系统代理请求。原有的 TUN 启动偏好独立生效。其他客户端已接管、内核启动失败或 TUN 授权被拒时，请检查状态后再手动操作。
 - 交接后若安装失败，程序不生成单文件 `.bak`，也不保证自动回退。请按向导提示处理，必要时退出所有会话中的程序，用同版或更新版本的[安装包修复](windows-installer.md)。手动安装允许同版修复，应用内更新只接受新版。
 
 ## 发布正式版
 
-1. 在 [CMakeLists.txt](../CMakeLists.txt) 中递增 `DAFFY_LOONG_VERSION`，例如 `0.1.2` 对应标签 `v0.1.2`。三个整数分别取 0 至 65535，除零本身外不带前导零。
+1. 在 [CMakeLists.txt](../CMakeLists.txt) 中递增 `DAFFY_LOONG_VERSION`，例如 `0.1.3` 对应标签 `v0.1.3`。三个整数分别取 0 至 65535，除零本身外不带前导零。
 2. 按[安装包构建步骤](windows-installer.md#构建与验证)重新配置、编译和打包。默认发布仓库为 `Cccc124967/daffy-loong`。已有 CMake 缓存可能保留旧的空值，发布时显式传入 `-DFC_RELEASE_REPOSITORY=Cccc124967/daffy-loong`。如需禁用桌面更新联网，改传 `-DFC_RELEASE_REPOSITORY:STRING=`。
 3. 如有代码签名流程，先签名，再离线检查最终安装包。将文件以原名 `daffy-loong-setup.exe` 上传至[发布仓库](https://github.com/Cccc124967/daffy-loong/releases)对应标签的正式 Release，设为最新正式版。无需另发主程序或服务程序。
-4. 核对[最新正式版接口](https://api.github.com/repos/Cccc124967/daffy-loong/releases/latest)中的 `tag_name`、附件名、`state=uploaded`、`size` 和 `digest`。摘要须为 `sha256:` 加 64 位小写十六进制值，与最终安装包一致。下载地址须对应同仓库、同标签和固定文件名，例如 `https://github.com/Cccc124967/daffy-loong/releases/download/v0.1.2/daffy-loong-setup.exe`。
+4. 核对[最新正式版接口](https://api.github.com/repos/Cccc124967/daffy-loong/releases/latest)中的 `tag_name`、附件名、`state=uploaded`、`size` 和 `digest`。摘要须为 `sha256:` 加 64 位小写十六进制值，与最终安装包一致。下载地址须对应同仓库、同标签和固定文件名，例如 `https://github.com/Cccc124967/daffy-loong/releases/download/v0.1.3/daffy-loong-setup.exe`。
 
 程序仅接受比本机更新的正式版。检查请求超时为 15 秒，元数据上限 2 MiB，内嵌附件最多 100 项，安装包同名项须唯一。安装包上限 128 MiB，下载超时为 10 分钟。检查接口不接受重定向，下载只允许跳转到指定的 GitHub 附件域名。程序核对长度、SHA-256、Windows x64 程序格式、Inno Setup 数据标记、产品名称和版本信息。摘要用于核对 GitHub 元数据与下载内容的一致性，程序未独立验证发布者签名。请保护好发布权限。
 
@@ -33,12 +37,12 @@
 在项目根目录运行下列命令，按实际产物修改版本。最后两行读取本地安装包，模拟下载并计算摘要，不执行安装包，也无法证明线上附件正确。
 
 ```powershell
-cmake --build build/release-x64 --config Release --target AppUpdateTests RelaunchTests
-ctest --test-dir build/release-x64 -C Release -R "^offline_(AppUpdateTests|RelaunchTests)$" --output-on-failure
-$version = '0.1.2'
+cmake --build build/release-x64 --config Release --target AppUpdateTests RelaunchTests UpdateResumeTests DesktopCoreTests
+ctest --test-dir build/release-x64 -C Release -R "^offline_(AppUpdateTests|RelaunchTests|UpdateResumeTests|desktop_core)$" --output-on-failure
+$version = '0.1.3'
 $setup = "release/$version/daffy-loong-setup.exe"
 & build/release-x64/tests/Release/AppUpdateTests.exe $setup "v$version"
 Get-FileHash -LiteralPath $setup -Algorithm SHA256
 ```
 
-发布后还需在隔离设备上验证跨版本升级。例如发布 0.1.2 后，从 0.1.1 发起检查，依次核对取消授权、重新安装、启动新版和配置保留。
+发布后还需在隔离设备上用两个支持交接的版本验证升级。分别让内核处于停止、仅预热、仅系统代理、仅 TUN、两者同时开启的状态，核对取消授权前后的网络状态与安装完成页启动后的开关。再试一次取消勾选启动，确认后续手动启动不会接管系统代理。

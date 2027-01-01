@@ -12,6 +12,7 @@ func prepare_caption(lang: fc::Language, phase: fc::PreparePhase) -> String {
     switch (phase) {
         case fc::PreparePhase::preparing: return fc::tr(lang, "shell.preparing");
         case fc::PreparePhase::ready: return fc::tr(lang, "shell.prepared");
+        case fc::PreparePhase::stopped: return fc::tr(lang, "host.stopped");
         case fc::PreparePhase::missing_config: return fc::tr(lang, "shell.missingConfig");
         case fc::PreparePhase::invalid_config: return fc::tr(lang, "shell.invalidConfig");
         case fc::PreparePhase::missing_core: return fc::tr(lang, "shell.missingCore");
@@ -24,6 +25,7 @@ func prepare_help(lang: fc::Language, phase: fc::PreparePhase) -> String {
     switch (phase) {
         case fc::PreparePhase::preparing: return fc::tr(lang, "shell.prepareTip");
         case fc::PreparePhase::ready: return fc::tr(lang, "shell.readyTip");
+        case fc::PreparePhase::stopped: return fc::tr(lang, "maintenance.corePaused");
         case fc::PreparePhase::missing_config: return fc::tr(lang, "shell.missingConfigTip");
         case fc::PreparePhase::invalid_config: return fc::tr(lang, "shell.invalidConfigTip");
         case fc::PreparePhase::missing_core: return fc::tr(lang, "shell.missingCoreTip");
@@ -35,7 +37,7 @@ func prepare_help(lang: fc::Language, phase: fc::PreparePhase) -> String {
 func setup_action(lang: fc::Language, phase: fc::PreparePhase) -> String {
     if (phase == fc::PreparePhase::missing_core)
         return fc::tr(lang, fc::core_requires_manual_install ? "shell.copyCoreLink" : "shell.openManager");
-    if (phase == fc::PreparePhase::failed) return fc::tr(lang, "shell.retry");
+    if (phase == fc::PreparePhase::failed || phase == fc::PreparePhase::stopped) return fc::tr(lang, "shell.retry");
     return fc::tr(lang, phase == fc::PreparePhase::missing_route ? "shell.pickNode" : "shell.openConfig");
 }
 
@@ -69,7 +71,7 @@ func setup_action(lang: fc::Language, phase: fc::PreparePhase) -> String {
                     manager = true;
                     return;
                 }
-                if (issue == fc::PreparePhase::failed) retry();
+                if (issue == fc::PreparePhase::failed || issue == fc::PreparePhase::stopped) retry();
                 else go(issue == fc::PreparePhase::missing_route ? Route::nodes : Route::config);
             }
             retired();

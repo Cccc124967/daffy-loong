@@ -14,6 +14,8 @@
 #include <shellapi.h>
 #include <wrl/client.h>
 #endif
+#include <algorithm>
+#include <cstdint>
 #include <memory>
 
 namespace fc {
@@ -27,6 +29,7 @@ struct LogTarget {
 };
 constexpr LogTarget current_log{"daffy-loong.log", "# daffy-loong desktop log v1\r\n"};
 constexpr LogTarget legacy_log{"FuckingClash.log", "# FuckingClash desktop log v1\r\n"};
+constexpr std::size_t log_limit = 10 * 1024 * 1024;
 constexpr auto folder_error = "settings.log.folderError";
 constexpr auto file_error = "settings.log.fileError";
 constexpr auto foreign_file = "settings.log.foreign";
@@ -88,6 +91,34 @@ using Handle = std::unique_ptr<void, decltype(&CloseHandle)>;
 #endif
 enum class Operation { open, write, clear, identify };
 
+// The caller owns the verified, locked file throughout. Never reopen by path,
+// touch the signature or read an entire oversized log from an older version.
+bool append_bounded(std::uint64_t size, std::size_t header, std::string_view lines,
+                    auto read_at, auto write_at, auto truncate_at) {
+    if (lines.empty()) return true; // Saving settings only checks the destination.
+    if (lines.size() > log_limit - header) {
+        const auto cut = lines.find('\n', lines.size() - (log_limit - header) - 1);
+        if (cut == lines.npos || cut + 1 == lines.size()) return false;
+        lines.remove_prefix(cut + 1);
+    }
+    if (size <= log_limit - lines.size()) return write_at(size, lines);
+
+    // Include the preceding byte so an exact line boundary keeps the first
+    // whole row. Discard an incomplete final row left by an interrupted write.
+    const auto keep = (std::min)(log_limit / 2, log_limit - header - lines.size());
+    std::string tail(keep + 1, '\0');
+    if (!read_at(size - tail.size(), tail)) return false;
+    const auto first = tail.find('\n');
+    const auto last = tail.rfind('\n');
+    std::size_t offset = header;
+    if (first != last) {
+        const auto retained = std::string_view(tail).substr(first + 1, last - first);
+        if (!write_at(offset, retained)) return false;
+        offset += retained.size();
+    }
+    return write_at(offset, lines) && truncate_at(offset + lines.size());
+}
+
 // Return a catalog key so a deferred write warning uses the language of the dialog.
 std::string_view access_log(const std::string& folder, Operation op, std::string_view line = {},
                             std::string_view expected = {}, const LogTarget** target = nullptr) {
@@ -140,33 +171,45 @@ std::string_view access_log(const std::string& folder, Operation op, std::string
         return S_ISREG(st.st_mode) && st.st_nlink == 1 && st.st_uid == ::geteuid();
     };
     if (exists && !safe(entry)) return foreign_file;
-    const int flags = O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | (clearing ? O_RDONLY : O_RDWR | O_APPEND) |
+    const int flags = O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | (clearing ? O_RDONLY : O_RDWR) |
                       (exists ? 0 : O_CREAT | O_EXCL);
     File file{::openat(dir.fd, selected->name, flags, 0600)};
     if (file.fd < 0 || ::flock(file.fd, LOCK_EX | LOCK_NB)) return file_error;
     struct stat st{};
     if (::fstat(file.fd, &st) || !safe(st)) return foreign_file;
     if (exists && (st.st_dev != entry.st_dev || st.st_ino != entry.st_ino)) return "settings.log.changed";
-    auto append = [&](std::string_view bytes) {
-        while (!bytes.empty()) {
-            const auto count = ::write(file.fd, bytes.data(), bytes.size());
+    auto read_at = [&](std::uint64_t offset, std::string& bytes) {
+        std::size_t done = 0;
+        while (done < bytes.size()) {
+            const auto count = ::pread(file.fd, bytes.data() + done, bytes.size() - done, off_t(offset + done));
             if (count < 0 && errno == EINTR) continue;
             if (count <= 0) return false;
+            done += static_cast<std::size_t>(count);
+        }
+        return true;
+    };
+    auto write_at = [&](std::uint64_t offset, std::string_view bytes) {
+        while (!bytes.empty()) {
+            const auto count = ::pwrite(file.fd, bytes.data(), bytes.size(), off_t(offset));
+            if (count < 0 && errno == EINTR) continue;
+            if (count <= 0) return false;
+            offset += static_cast<std::size_t>(count);
             bytes.remove_prefix(static_cast<std::size_t>(count));
         }
         return true;
     };
+    auto truncate_at = [&](std::size_t size) { return ::ftruncate(file.fd, off_t(size)) == 0; };
     const auto signature = selected->signature;
     if (exists) {
         std::string header(signature.size(), '\0');
-        if (::pread(file.fd, header.data(), header.size(), 0) != ssize_t(header.size()) ||
-            header != signature) return foreign_file;
-    } else if (!append(signature)) return file_error;
+        if (!read_at(0, header) || header != signature) return foreign_file;
+    } else if (!write_at(0, signature)) return file_error;
     if (clearing) {
         if (::fstatat(dir.fd, selected->name, &entry, AT_SYMLINK_NOFOLLOW) || !safe(entry) ||
             entry.st_dev != st.st_dev || entry.st_ino != st.st_ino) return "settings.log.changed";
         if (::unlinkat(dir.fd, selected->name, 0)) return file_error;
-    } else if (!append(line)) return file_error;
+    } else if (!append_bounded(exists ? std::uint64_t(st.st_size) : signature.size(), signature.size(),
+                               line, read_at, write_at, truncate_at)) return file_error;
     return {};
 #else
     auto parent = path.root_path();
@@ -215,7 +258,7 @@ std::string_view access_log(const std::string& folder, Operation op, std::string
     if (clearing && !expected.empty() && expected != selected->name) return "settings.log.changed";
     const auto file = path / selected->name;
     const bool must_exist = clearing || selected == &legacy_log;
-    HANDLE raw = CreateFileW(file.c_str(), GENERIC_READ | (clearing ? DELETE : FILE_APPEND_DATA),
+    HANDLE raw = CreateFileW(file.c_str(), GENERIC_READ | (clearing ? DELETE : GENERIC_WRITE),
                              FILE_SHARE_READ, nullptr, must_exist ? OPEN_EXISTING : OPEN_ALWAYS,
                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     const auto error = GetLastError();
@@ -228,24 +271,39 @@ std::string_view access_log(const std::string& folder, Operation op, std::string
     if (!GetFileInformationByHandle(raw, &info) || info.nNumberOfLinks != 1 ||
         (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return foreign_file;
 
-    auto append = [raw](std::string_view text) {
-        DWORD count = 0;
-        return WriteFile(raw, text.data(), DWORD(text.size()), &count, nullptr) && count == text.size();
+    auto seek = [raw](std::uint64_t offset) {
+        LARGE_INTEGER position{};
+        position.QuadPart = static_cast<LONGLONG>(offset);
+        return SetFilePointerEx(raw, position, nullptr, FILE_BEGIN);
     };
+    auto read_at = [&](std::uint64_t offset, std::string& bytes) {
+        DWORD count = 0;
+        return seek(offset) && ReadFile(raw, bytes.data(), DWORD(bytes.size()), &count, nullptr) && count == bytes.size();
+    };
+    auto write_at = [&](std::uint64_t offset, std::string_view text) {
+        DWORD count = 0;
+        return seek(offset) && WriteFile(raw, text.data(), DWORD(text.size()), &count, nullptr) && count == text.size();
+    };
+    auto truncate_at = [&](std::size_t size) { return seek(size) && SetEndOfFile(raw); };
     const auto signature = selected->signature;
-    if (must_exist || error == ERROR_ALREADY_EXISTS) {
+    const bool exists = must_exist || error == ERROR_ALREADY_EXISTS;
+    if (exists) {
         std::array<char, (std::max)(current_log.signature.size(), legacy_log.signature.size())> header{};
         DWORD size = 0;
         if (!ReadFile(raw, header.data(), DWORD(signature.size()), &size, nullptr)) return file_error;
         if (std::string_view(header.data(), size) != signature) return foreign_file;
-    } else if (!append(signature)) return file_error;
+    } else if (!write_at(0, signature)) return file_error;
 
     if (clearing) {
         // Delete exactly the verified file, never reopen by path or enumerate
         // other .log files in the user's directory.
         FILE_DISPOSITION_INFO remove{TRUE};
         if (!SetFileInformationByHandle(raw, FileDispositionInfo, &remove, sizeof remove)) return file_error;
-    } else if (!line.empty() && !append(line)) return file_error;
+    } else {
+        const auto size = (std::uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+        if (!append_bounded(exists ? size : signature.size(), signature.size(), line,
+                            read_at, write_at, truncate_at)) return file_error;
+    }
     return {};
 #endif
 }
@@ -258,8 +316,18 @@ Logbook make_desktop_logbook() {
         auto& state = desktop();
         if (!state.options.write) return;
         std::string batch;
-        while (count) batch.append(rows[--count].line()).append("\r\n");
+        constexpr auto max_header = (std::max)(current_log.signature.size(), legacy_log.signature.size());
+        bool skipped = false;
+        while (count) {
+            const auto row = rows[--count].line();
+            if (row.size() > log_limit - max_header - 2) {
+                skipped = true;
+                continue;
+            }
+            batch.append(row).append("\r\n");
+        }
         state.warning_key = access_log(state.options.folder, Operation::write, batch);
+        if (skipped && state.warning_key.empty()) state.warning_key = file_error;
     };
     return book;
 }

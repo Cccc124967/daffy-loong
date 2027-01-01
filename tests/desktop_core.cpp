@@ -1091,13 +1091,13 @@ struct FakeSystemProxyPlatform final : fc::proxy_detail::Platform {
     using Record = fc::proxy_detail::Record;
     Settings current{PROXY_TYPE_DIRECT | PROXY_TYPE_AUTO_DETECT, L"", L"", L""};
     std::optional<Record> journal;
-    bool listener = true, guard = false;
+    bool listener = true, guard = false, reject_write = false;
     std::uint16_t port = 17891;
     std::uint64_t watched_instance = 0;
     int writes = 0;
     std::optional<Settings> read() override { return current; }
     bool write(const Settings& value) override {
-        if (!journal) return false;
+        if (!journal || reject_write) return false;
         ++writes;
         current = value;
         return true;
@@ -1408,6 +1408,8 @@ void check_home_protection(bool lan = false) {
     CHECK(s.service_pins == smart_pins + 1);
     CHECK(smart.tun && smart.tun != initial.tun && smart.protection && smart.smart && smart.lock.online());
     CHECK(guard.base && guard.permitted && guard.direct && guard.probes && guard.routes);
+    CHECK(proxy.update_network().protected_session && !proxy.stop_for_update(feedback));
+    CHECK(proxy.active() && s.running && controller->snapshot().lock.online() && !guard.removals);
     CHECK(core.snapshot().delay_ms == 57u && core.snapshot().protection && smart.lock.tun_luid == smart.tun->luid);
     CHECK(runtime->active.find("DOMAIN,local.example,DIRECT") != std::string::npos);
     CHECK(!runtime->shared && !core.lan_listener() && !core.speed_route()->lan);
@@ -1521,6 +1523,175 @@ void check_disconnect_lifecycle(bool tunnel) {
     if (tunnel) CHECK(!os.writes && !os.journal);
     proxy.shutdown();
     core.shutdown();
+}
+
+// The updater must use the same verified listener and ownership journal as
+// a normal Home request. No installer or native networking is linked here.
+struct UpdateSession {
+    State state;
+    fc::DesktopCore core{[this] {
+        return fc::DesktopCoreEnvironment{std::make_shared<Catalog>(), LR"(C:\test\home)", std::make_unique<Mock>(state)};
+    }};
+    FakeSystemProxyPlatform os;
+    fc::SystemProxy system{os};
+    fc::HomeProxy proxy{core, system, {}, 2s};
+    const std::vector<fc::Endpoint> nodes;
+    fc::DesktopPreview session{fc::Home{}, nodes};
+    fc::TitleFeedback feedback;
+    std::vector<std::string> notices;
+
+    UpdateSession() {
+        session.home.mode = fc::ProxyMode::direct;
+        session.config = direct_plan(17891, "info");
+        feedback.listen([this](fc::TitleNotice msg) { notices.push_back(std::move(msg.key)); });
+    }
+    ~UpdateSession() { proxy.shutdown(); }
+
+    bool poll() {
+        proxy.poll(session, nodes, feedback);
+        session.home.system_proxy = proxy.active();
+        const auto view = proxy.update_network();
+        return !view.busy && !view.checking;
+    }
+    void expect_running(bool system_on, bool tunnel) {
+        wait([&] {
+            return poll() && proxy.activity().prepare == fc::PreparePhase::ready &&
+                   proxy.active() == system_on && core.snapshot().tun.has_value() == tunnel;
+        });
+        CHECK(state.running && !state.faults && os.journal.has_value() == system_on);
+        CHECK(os.guard == system_on && !proxy.restoring());
+        if (system_on) CHECK(core.owns_system_proxy(core.snapshot().instance));
+    }
+};
+
+void check_update_handoff(bool system_on, bool tunnel) {
+    UpdateSession f;
+    const auto original = f.os.current;
+    f.proxy.recover(f.feedback);
+    f.session.home.tun = tunnel;
+    f.state.allow_tun = tunnel;
+    f.proxy.restore_after_update(system_on, tunnel);
+    f.expect_running(system_on, tunnel);
+    const auto before = f.proxy.update_network();
+    const fc::UpdateNetworkState expected{true, system_on, tunnel};
+    CHECK(before.live == expected && !before.blocker() && !before.checking);
+    CHECK(f.os.writes == int(system_on));
+    CHECK(f.proxy.stop_for_update(f.feedback));
+    wait([&] { return f.poll() && f.core.snapshot().phase == c::Phase::stopped; });
+    CHECK(!f.proxy.update_stop_failed() && !f.proxy.active() && !f.proxy.restoring());
+    CHECK(f.proxy.update_network().live == fc::UpdateNetworkState{});
+    CHECK(!f.state.running && !f.core.snapshot().tun && !f.os.journal && !f.os.guard);
+    CHECK(f.os.current == original && f.os.writes == 2 * int(system_on));
+    // The saved TUN preference survives the handoff. It must not rearm
+    // the old process while the installation is pending.
+    const auto launches = f.state.starts.load();
+    for (int i = 0; i < 12; ++i) f.poll();
+    CHECK(f.state.starts == launches && !f.state.running && !f.proxy.active());
+
+    // An aborted handoff can resume in this process. The request must then
+    // be spent: a later explicit stop cannot accidentally trigger it again.
+    f.proxy.cancel_update_stop(before.live);
+    f.expect_running(system_on, tunnel);
+    CHECK(f.os.writes == 3 * int(system_on));
+    CHECK(f.proxy.stop(f.feedback));
+    wait([&] { return f.poll() && f.core.snapshot().phase == c::Phase::stopped; });
+    for (int i = 0; i < 12; ++i) f.poll();
+    CHECK(!f.state.running && !f.proxy.active() && !f.state.faults);
+    CHECK(f.os.current == original && f.os.writes == 4 * int(system_on));
+}
+
+void check_update_boundaries() {
+    {
+        UpdateSession f;
+        f.proxy.restore_after_update(true, false);
+        f.expect_running(true, false);
+        // Someone else took ownership between the last successful poll
+        // and the wizard confirmation. Do not restore over that change.
+        f.os.current = {PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY, L"127.0.0.1:7890", L"", L""};
+        const auto external = f.os.current;
+        CHECK(f.proxy.stop_for_update(f.feedback));
+        wait([&] { return f.poll() && f.proxy.update_stop_failed(); });
+        f.proxy.cancel_update_stop({true, true, false});
+        for (int i = 0; i < 8; ++i) f.poll();
+        CHECK(!f.proxy.active() && f.os.current == external && f.os.writes == 1 && !f.os.journal);
+        CHECK(f.state.running && !f.state.stops);
+    }
+    {
+        UpdateSession f;
+        // A subsequent change of intent must not start a new tunnel using
+        // permission that was only granted for the system proxy.
+        f.session.home.tun = f.state.allow_tun = true;
+        f.proxy.restore_after_update(true, false);
+        for (int i = 0; i < 8; ++i) f.poll();
+        CHECK(!f.state.starts && !f.os.writes && !f.core.network_controller());
+    }
+    {
+        UpdateSession f;
+        f.proxy.recover(f.feedback);
+        f.proxy.idle_after_update();
+        wait([&] { return f.poll(); });
+        for (int i = 0; i < 12; ++i) f.poll();
+        CHECK(f.proxy.activity().prepare == fc::PreparePhase::stopped);
+        CHECK(!f.state.starts && !f.os.writes && !f.proxy.active() && !f.core.network_controller());
+    }
+    {
+        UpdateSession f;
+        f.proxy.restore_after_update(true, false);
+        f.expect_running(true, false);
+        const auto applied = f.os.current;
+        f.os.reject_write = true;
+        CHECK(f.proxy.stop_for_update(f.feedback));
+        wait([&] { return f.poll() && f.proxy.update_stop_failed(); });
+        CHECK(f.proxy.active() && f.state.running && !f.state.stops);
+        CHECK(f.os.current == applied && f.os.guard && f.os.journal);
+        f.os.reject_write = false;
+    }
+    {
+        UpdateSession f;
+        // Declining the service elevation must not downgrade a combined
+        // session into an automatic system-proxy-only connection.
+        f.session.home.tun = f.state.allow_tun = true;
+        fc::set_tun_service_provider([](fc::DesktopCore&) { return fc::TunServiceResult::cancelled; });
+        f.proxy.restore_after_update(true, true);
+        wait([&] {
+            return f.poll() && std::ranges::find(f.notices, "notice.tun_service_cancelled") != f.notices.end();
+        });
+        fc::set_tun_service_provider({});
+        CHECK(f.proxy.take_tun_result() == false);
+        f.session.home.tun = false;
+        for (int i = 0; i < 12; ++i) CHECK(f.poll());
+        CHECK(!f.core.snapshot().tun && !f.os.writes && !f.proxy.active() && !f.state.faults);
+    }
+    {
+        UpdateSession f;
+        // A failed cold start spends the grant. Retrying the core later is
+        // not permission to enable the system proxy on that later attempt.
+        f.state.same_port = true;
+        f.proxy.restore_after_update(true, false);
+        wait([&] { return f.poll() && f.proxy.activity().prepare == fc::PreparePhase::failed; });
+        CHECK(!f.state.starts && !f.os.writes && !f.proxy.active());
+        f.state.same_port = false;
+        f.proxy.begin_prepare();
+        f.expect_running(false, false);
+        for (int i = 0; i < 12; ++i) CHECK(f.poll());
+        CHECK(!f.os.writes && !f.proxy.active());
+    }
+    {
+        UpdateSession f;
+        const auto original = f.os.current;
+        f.os.current = {PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY, L"127.0.0.1:7890", L"", L""};
+        const auto external = f.os.current;
+        f.proxy.recover(f.feedback);
+        f.proxy.restore_after_update(true, false);
+        wait([&] {
+            return f.poll() && std::ranges::find(f.notices, "sysproxy.conflict") != f.notices.end();
+        });
+        CHECK(!f.proxy.active() && f.os.current == external && !f.os.journal && !f.os.writes);
+        // If the other client goes away later, do not steal the system proxy.
+        f.os.current = original;
+        for (int i = 0; i < 12; ++i) CHECK(f.poll());
+        CHECK(!f.proxy.active() && !f.os.writes && !f.state.faults);
+    }
 }
 
 void check_home_proxy_system_start() {
@@ -1897,10 +2068,7 @@ void check_home_proxy_missing_image() {
 }
 } // namespace
 
-// HomeProxy only consults the updater for its TUN preparation path. These
-// offline lifecycle tests never prepare TUN, so keep the real updater and its
-// installer out of this target while still exercising the production proxy
-// controller.
+// Use a fixed, idle updater for the HomeProxy warm-up and TUN tests.
 namespace fc {
 const std::vector<Subscription>& subscriptions() {
     static const std::vector<Subscription> sources;
@@ -1928,6 +2096,9 @@ int main() try {
     check_explicit_lan();
     check_home_protection();
     check_home_protection(true);
+    for (bool system_on : {false, true})
+        for (bool tunnel : {false, true}) check_update_handoff(system_on, tunnel);
+    check_update_boundaries();
     check_yaml_reload();
     check_reload();
     State state;

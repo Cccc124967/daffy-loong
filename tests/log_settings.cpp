@@ -23,6 +23,67 @@ std::string utf8(const fs::path& path) {
     return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 
+void test_log_limit(const fs::path& folder, const LogOptions& options) {
+    constexpr std::size_t limit = 10 * 1024 * 1024;
+    const std::string header = "# daffy-loong desktop log v1\r\n";
+    const std::string old_header = "# FuckingClash desktop log v1\r\n";
+    const auto file = folder / "daffy-loong.log";
+    const auto legacy = folder / "FuckingClash.log";
+    auto journal = make_desktop_logbook();
+    auto add = [&] { journal.add(LogLevel::warning, "应用", "新记录"); };
+    add();
+    const auto line_bytes = journal.rows.front().line().size() + 2;
+    const std::string recent = "完整行一\r\n完整行二\r\n";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << header << std::string(limit - header.size() - line_bytes - recent.size() - 2, 'a')
+            << "\r\n" << recent;
+        CHECK(out.good());
+    }
+    add();
+    CHECK(fs::file_size(file) == limit);
+    const auto first = journal.rows.front().line() + "\r\n";
+    add();
+    CHECK(log_settings_warning().empty());
+    CHECK(text(file) == header + recent + first + journal.rows.front().line() + "\r\n");
+
+    // An oversized row must not erase valid rows, break a UTF-8 sequence,
+    // or prevent future appends.
+    const auto previous = text(file);
+    journal.add(LogLevel::warning, "应用", std::string(limit, 'x'));
+    CHECK(!log_settings_warning().empty() && text(file) == previous);
+    add();
+    CHECK(log_settings_warning().empty() && text(file) == previous + journal.rows.front().line() + "\r\n");
+    CHECK(clear_log_file().empty());
+
+    // A log from an older release can already exceed the cap. Preserve a
+    // complete line beginning exactly at the 5 MiB boundary and the old name.
+    const std::string retained = std::string(limit / 2 - recent.size() - 2, 'b') + "\r\n" + recent;
+    {
+        std::ofstream out(legacy, std::ios::binary);
+        out << old_header << std::string(limit / 2, 'a') << "\r\n" << retained;
+        CHECK(out.good());
+    }
+    const auto large = fs::file_size(legacy);
+    CHECK(large > limit && save_log_options(options).empty() && fs::file_size(legacy) == large);
+    const auto link = folder / "linked-large.log";
+    fs::create_hard_link(legacy, link);
+    add();
+    CHECK(!log_settings_warning().empty() && fs::file_size(link) == large);
+    fs::remove(link);
+    add();
+    CHECK(log_settings_warning().empty() && !fs::exists(file));
+    CHECK(text(legacy) == old_header + retained + journal.rows.front().line() + "\r\n");
+    CHECK(clear_log_file().empty());
+
+    // A foreign file is off limits even when it already exceeds the cap.
+    std::ofstream(file, std::ios::binary) << "foreign";
+    fs::resize_file(file, limit + 1);
+    add();
+    CHECK(!log_settings_warning().empty() && fs::file_size(file) == limit + 1);
+    fs::remove(file);
+}
+
 void test_log_settings(const fs::path& root) {
     const auto ini_file = root / "FuckingClash" / "logs.ini";
     CHECK(ini::path(ini::File::logs) == ini_file);
@@ -54,6 +115,18 @@ void test_log_settings(const fs::path& root) {
     CHECK(recorded.ends_with(copy.rows[1].line() + "\r\n" + copy.rows[0].line() + "\r\n"));
     CHECK(recorded.find("新记录  x 1") != recorded.npos);
     CHECK(recorded.find("filtered") == recorded.npos && recorded.find("仅内存") == recorded.npos);
+    // Selecting another folder affects subsequent writes, not history. Clearing
+    // the active file must never traverse the previously selected folder.
+    const auto next_folder = root / L"日志 directory = 二";
+    auto moved = options;
+    moved.folder = utf8(next_folder);
+    CHECK(save_log_options(moved).empty() && load_log_options() == moved);
+    auto after_move = make_desktop_logbook();
+    after_move.add(LogLevel::warning, "应用", "第二个目录");
+    const auto next_file = next_folder / "daffy-loong.log";
+    CHECK(text(next_file) == "# daffy-loong desktop log v1\r\n" + after_move.rows.front().line() + "\r\n");
+    CHECK(clear_log_file().empty() && !fs::exists(next_file) && text(file) == recorded);
+    CHECK(save_log_options(options).empty() && text(file) == recorded);
     Logbook demo;
     demo.add(LogLevel::info, "测试", "未启用过滤");
     demo.add(LogLevel::warning, "测试", "未启用磁盘");
@@ -100,6 +173,7 @@ void test_log_settings(const fs::path& root) {
     flush_core_logs(inbox);
     CHECK(text(file).ends_with("on shutdown\r\n") && inbox.take().empty());
     CHECK(clear_log_file().empty() && !fs::exists(file));
+    test_log_limit(folder, options);
     // The original name and signature stay paired in existing installations.
     // Recheck the confirmation if another process adds the new log in between.
     const std::string old = "# FuckingClash desktop log v1\r\nexisting entry\r\n";

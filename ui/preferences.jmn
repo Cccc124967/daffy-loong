@@ -489,10 +489,11 @@ enum PreferenceDialog { none, shortcuts, logs, hooks, hotspot, lan_notices, core
         if (accepted) {
             const auto current = fc::desktop_core().view(lang);
             const auto package = install ? fc::app_updates().package(release.revision) : nullptr;
+            const auto blocked = install ? fc::setup_blocker() : nullptr;
             if (unsaved) feedback.warning("maintenance.unsaved");
-            else if (install && fc::setup_network_busy()) feedback.warning("maintenance.setupBlocked");
-            else if (current.busy || current.running || current.can_stop || fc::desktop_updates().view().busy)
-                feedback.warning("maintenance.stopCore");
+            else if (blocked) feedback.warning(blocked);
+            else if (current.busy || (!install && (current.running || current.can_stop)) || fc::desktop_updates().view().busy)
+                feedback.warning(install ? "maintenance.setupBlocked" : "maintenance.stopCore");
             else if ((install && !package) || !fc::begin_relaunch(package))
                 feedback.error(install ? "maintenance.setupFailed" : "maintenance.restartError");
             else if (install) {
@@ -516,9 +517,9 @@ enum PreferenceDialog { none, shortcuts, logs, hooks, hotspot, lan_notices, core
             layout(width: .fill, pad_x: 13, pad_y: 10)
             paint(color: tone(dark, 0x202F46, 0xEFF5FF), radius: 9)
             text(content: fc::tr(lang, unsaved ? "maintenance.unsaved" :
-                          install && fc::setup_network_busy() ? "maintenance.setupBlocked" :
-                          engine.busy || engine.running || engine.can_stop || kernel_update.busy ? "maintenance.stopCore" :
-                          install ? "maintenance.setupHint" : "maintenance.laterHint"),
+                          install ? fc::setup_hint(engine.busy || kernel_update.busy) :
+                          engine.busy || kernel_update.busy || engine.running || engine.can_stop ? "maintenance.stopCore" :
+                          "maintenance.laterHint"),
                  size: 12.5 * font_scale, wrap: .word, color: tone(dark, 0xA6CBFF, 0x295DAB))
         }
         footer {
@@ -528,8 +529,8 @@ enum PreferenceDialog { none, shortcuts, logs, hooks, hotspot, lan_notices, core
                            run: { closing = true; })
                 CoreButton(title: fc::tr(lang, install ? "appUpdate.install" : "maintenance.now"),
                            glyph: fc::Glyph::reload, primary: true, wide: 158,
-                           enabled: !unsaved && !engine.busy && !engine.running && !engine.can_stop && !kernel_update.busy &&
-                                    (!install || !fc::setup_network_busy()),
+                           enabled: !unsaved && !engine.busy && !kernel_update.busy &&
+                                    (install ? !fc::setup_blocker() : !engine.running && !engine.can_stop),
                            run: { accepted = true; closing = true; })
             }
         }
